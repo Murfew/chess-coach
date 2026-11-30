@@ -7,12 +7,24 @@ from fake_claude import FAKE_API_KEY, ReplyWith
 from typer.testing import CliRunner
 
 from chess_coach import cli
+from chess_coach.settings import Settings
+
+
+def _settings_env_names() -> set[str]:
+    """Return the environment variable names `Settings` reads."""
+    prefix = Settings.model_config.get("env_prefix", "")
+    names = set()
+    for name, field in Settings.model_fields.items():
+        alias = field.validation_alias
+        names.add(alias if isinstance(alias, str) else f"{prefix}{name}")
+    return {name.upper() for name in names}
 
 
 @pytest.fixture(autouse=True)
 def isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Keep the real environment and `.env` out of every test."""
-    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_MODEL"):
+    # The SDK reads ANTHROPIC_AUTH_TOKEN itself; Settings doesn't declare it.
+    for name in _settings_env_names() | {"ANTHROPIC_AUTH_TOKEN"}:
         monkeypatch.delenv(name, raising=False)
     # Settings reads `.env` from the working directory, so run somewhere empty.
     monkeypatch.chdir(tmp_path)
