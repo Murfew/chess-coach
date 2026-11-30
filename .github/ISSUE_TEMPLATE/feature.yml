@@ -1,6 +1,6 @@
 name: Feature
 description: A new capability, as a small spec
-labels: [enhancement]
+type: Feature
 body:
   - type: textarea
     id: story

@@ -28,10 +28,11 @@ Finds the mistakes in my Chess.com games with Stockfish and has Claude explain t
 ## Issues and pull requests
 
 - Commits and PR titles use Conventional Commits: `type: summary` in the imperative, type one of feat, fix, docs, test, refactor, chore, ci, build. The PR title becomes the commit on `main`.
-- Issues: you draft them and create them only after I approve the text, with a label, the ship's milestone, and on board #6. Each holds only what I can't work out by asking: the problem, its constraints and what done means, never the solution (no code, no step-by-step plan). We discuss the details in conversation.
-  - Sections come from the matching `.github/ISSUE_TEMPLATE` form, which `gh issue create --body` skips. For features: Story, Context, Done when, Decide before coding and Out of scope, plus Gotchas and Learn first (at most 2 links) when there is something worth saying.
+- Issues: you draft them and create them only after I approve the text, with an issue type (Feature, Bug or Task), one `area:` label, the ship's milestone, and on board #6. A new area label is created only with its first issue. Each holds only what I can't work out by asking: the problem, its constraints and what done means, never the solution (no code, no step-by-step plan). We discuss the details in conversation.
+  - Sections come from the matching `.github/ISSUE_TEMPLATE` form, which `gh issue create --body` skips. For features: Story, Context, Done when, Decide before coding and Out of scope, plus Gotchas and Learn first (at most 2 links) when there is something worth saying. For tasks: What and why, Done when, and Out of scope.
   - Source: the "AI Roadmap" artifact (https://claude.ai/artifact/Wv8scQ4YuHGegYMoo64XhG), read with the Artifact tool's `read`, not Claude Docs. A week's tasks are those in its `items` list; ids don't match week numbers (Week 7's build is `w6-v1`).
   - Check `gh issue list --state all` first; the task may already be filed.
+  - Link build order with "blocked by" when one issue needs another.
   - "Done when" always includes the Commands checks passing, and a README update when user-facing behaviour changes. Answers to "Decide before coding" go in the PR description.
   - Check every link loads and every API claim against current docs before showing the draft.
 - Size: one issue is one small PR, reviewable in a few minutes (about 300 changed lines or half a day of work at most). If a ticket won't fit, split it into several issues in the same milestone, each with its own acceptance criteria.
