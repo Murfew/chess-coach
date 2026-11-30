@@ -1,0 +1,23 @@
+name: Task
+description: Docs, tooling or upkeep that changes no behaviour
+type: Task
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What and why
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: Checkboxes a reviewer can tick.
+      value: |
+        - [ ] 
+    validations:
+      required: true
+  - type: textarea
+    id: oos
+    attributes:
+      label: Out of scope
