@@ -12,6 +12,8 @@ keywords = ["chess", "llm", "claude-api", "stockfish"]
 requires-python = ">=3.14"
 dependencies = [
     "anthropic>=2.14.0",
+    "chesscom-fetch",
+    "httpx2>=2.16.2",
     "pydantic-settings>=2.16.3",
     "rich>=15.0.0",
     "typer>=0.29.2",
@@ -29,7 +31,6 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.16.2",
     "mypy>=2.4.1",
     "pre-commit>=4.0.0",
     "pytest>=9.2.0",
@@ -128,3 +129,6 @@ pythonpath = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
 xfail_strict = true
 filterwarnings = ["error"]
+
+[tool.uv.sources]
+chesscom-fetch = { git = "https://github.com/Murfew/chesscom-fetch", rev = "9d22462b5da5df8f79de240e942bcebf9eb3de70" }

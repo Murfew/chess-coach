@@ -130,11 +130,19 @@ wheels = [
 ]
 
 [[package]]
+name = "chess"
+version = "1.11.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/93/09/7d04d7581ae3bb8b598017941781bceb7959dd1b13e3ebf7b6a2cd843bc9/chess-1.11.2.tar.gz", hash = "sha256:a8b43e5678fdb3000695bdaa573117ad683761e5ca38e591c4826eba6d25bb39", size = 6131385, upload-time = "2025-02-25T19:10:27.328Z" }
+
+[[package]]
 name = "chess-coach"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
+    { name = "chesscom-fetch" },
+    { name = "httpx2" },
     { name = "pydantic-settings" },
     { name = "rich" },
     { name = "typer" },
@@ -142,7 +150,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx2" },
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pytest" },
@@ -152,6 +159,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", specifier = ">=2.14.0" },
+    { name = "chesscom-fetch", git = "https://github.com/Murfew/chesscom-fetch?rev=9d22462b5da5df8f79de240e942bcebf9eb3de70" },
+    { name = "httpx2", specifier = ">=2.16.2" },
     { name = "pydantic-settings", specifier = ">=2.16.3" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "typer", specifier = ">=0.29.2" },
@@ -159,11 +168,22 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx2", specifier = ">=2.16.2" },
     { name = "mypy", specifier = ">=2.4.1" },
     { name = "pre-commit", specifier = ">=4.0.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.17.6" },
+]
+
+[[package]]
+name = "chesscom-fetch"
+version = "0.1.0"
+source = { git = "https://github.com/Murfew/chesscom-fetch?rev=9d22462b5da5df8f79de240e942bcebf9eb3de70#9d22462b5da5df8f79de240e942bcebf9eb3de70" }
+dependencies = [
+    { name = "chess" },
+    { name = "httpx2" },
+    { name = "pydantic" },
+    { name = "rich" },
+    { name = "typer" },
 ]
 
 [[package]]
