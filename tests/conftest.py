@@ -1,8 +1,10 @@
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from anthropic import Anthropic
 from anthropic.types import Message
+from fake_chesscom import FakeChesscom
 from fake_claude import FAKE_API_KEY, ReplyWith
 from typer.testing import CliRunner
 
@@ -69,3 +71,17 @@ def cli_client(client: Anthropic, monkeypatch: pytest.MonkeyPatch) -> Anthropic:
     # cli imported build_client by name, so the patch must target cli's copy.
     monkeypatch.setattr(cli, "build_client", lambda api_key: client)
     return client
+
+
+@pytest.fixture
+def chesscom() -> Iterator[FakeChesscom]:
+    """A fake Chess.com with no games; tests add games or set a failure."""
+    fake = FakeChesscom()
+    yield fake
+    fake.client.close()
+
+
+@pytest.fixture
+def db_path(tmp_path: Path) -> Path:
+    """A database path in a folder that doesn't exist yet."""
+    return tmp_path / "data" / "games.db"
