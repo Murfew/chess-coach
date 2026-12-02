@@ -12,6 +12,7 @@ keywords = ["chess", "llm", "claude-api", "stockfish"]
 requires-python = ">=3.14"
 dependencies = [
     "anthropic>=2.14.0",
+    "chess>=1.11.2",
     "chesscom-fetch",
     "httpx2>=2.16.2",
     "pydantic-settings>=2.16.3",
@@ -128,7 +129,11 @@ testpaths = ["tests"]
 pythonpath = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
 xfail_strict = true
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # python-chess 1.11.2 touches an asyncio API Python 3.14 deprecates; no newer release yet.
+    "ignore:'asyncio.DefaultEventLoopPolicy' is deprecated:DeprecationWarning:chess.engine",
+]
 
 [tool.uv.sources]
 chesscom-fetch = { git = "https://github.com/Murfew/chesscom-fetch", rev = "9d22462b5da5df8f79de240e942bcebf9eb3de70" }
