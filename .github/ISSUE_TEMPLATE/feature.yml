@@ -10,18 +10,35 @@ body:
     validations:
       required: true
   - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Why now, and how it fits with the issues around it.
+  - type: textarea
     id: done
     attributes:
       label: Done when
-      description: Checkboxes a reviewer can tick.
+      description: Checkboxes a reviewer can tick. Add a README update when user-facing behaviour changes.
       value: |
         - [ ] 
+        - [ ] `uv run pytest`, `ruff check`, `ruff format --check` and `mypy src tests` pass
     validations:
       required: true
   - type: textarea
     id: decide
     attributes:
-      label: Decide before coding
+      label: Decide before coding (answer these in the PR description)
+      description: Open questions, never the answers.
+  - type: textarea
+    id: gotchas
+    attributes:
+      label: Gotchas
+      description: Traps worth knowing before you start.
+  - type: textarea
+    id: learn
+    attributes:
+      label: Learn first
+      description: At most 2 links.
   - type: textarea
     id: oos
     attributes:

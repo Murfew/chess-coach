@@ -15,6 +15,7 @@ body:
       description: Checkboxes a reviewer can tick.
       value: |
         - [ ] 
+        - [ ] `uv run pytest`, `ruff check`, `ruff format --check` and `mypy src tests` pass
     validations:
       required: true
   - type: textarea
