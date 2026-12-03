@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from anthropic import Anthropic, AuthenticationError
 from anthropic.types import Message, StopReason
-from fake_chesscom import TODAY, USERNAME, LoadGameWith
+from fake_chesscom import MONTHS, TODAY, USERNAME, LoadGameWith
 from fake_claude import (
     FAKE_API_KEY,
     ReplyWith,
@@ -25,6 +25,7 @@ from chess_coach.games import (
     InvalidUsernameError,
     NoRapidGamesError,
     UnknownPlayerError,
+    UnreadableGameError,
 )
 
 
@@ -190,7 +191,10 @@ class TestExplain:
             pytest.param(UnknownPlayerError(USERNAME), id="unknown-player"),
             pytest.param(ChesscomUnavailableError(), id="chesscom-unavailable"),
             pytest.param(GameDatabaseError(Path("games.db")), id="database-unusable"),
-            pytest.param(NoRapidGamesError(USERNAME, 3), id="no-rapid-games"),
+            pytest.param(NoRapidGamesError(USERNAME, MONTHS), id="no-rapid-games"),
+            pytest.param(
+                UnreadableGameError(TODAY.isoformat(), "EndTime"), id="missing-end-time"
+            ),
         ],
     )
     def test_reports_coach_errors(

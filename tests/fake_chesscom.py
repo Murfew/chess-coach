@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from typing import TypedDict
 
 from httpx2 import Client, MockTransport, Request, Response, TransportError
@@ -8,6 +8,7 @@ from chess_coach.games import Game, PlayerColour
 
 USERNAME = "alice"
 TODAY = date(2026, 12, 2)
+MONTHS = 3
 API_BASE = "https://api.chess.com/pub/player"
 
 type LoadGameWith = Callable[[Game | Exception], None]
@@ -32,6 +33,11 @@ class ApiGame(TypedDict):
     rules: str
     white: ApiPlayer
     black: ApiPlayer
+
+
+def utc(day: date, time_of_day: time = time()) -> datetime:
+    """Return day at time_of_day, midnight by default, as a UTC datetime."""
+    return datetime.combine(day, time_of_day, UTC)
 
 
 def api_game(

@@ -6,7 +6,6 @@ from pathlib import Path
 from sqlite3 import Cursor, DatabaseError
 
 import chess.pgn
-from chess.pgn import Headers
 from chesscom_fetch.client import (
     ChessClient,
     ChessClientError,
@@ -22,6 +21,8 @@ DB_PATH = DEFAULT_DB_PATH  # settings.py imports this, so only this module knows
 # Coach names for chesscom-fetch's enums, so other modules never import chesscom-fetch.
 GameResult = Result
 PlayerColour = Colour
+
+REQUIRED_PGN_HEADERS = ("White", "Black", "EndDate", "EndTime")
 
 
 class ChessCoachError(Exception):
@@ -58,12 +59,26 @@ class ChesscomUnavailableError(ChessCoachError):
 
 
 class GameDatabaseError(ChessCoachError):
-    """Raised when the game database can't be used or holds an unreadable game."""
+    """Raised when the game database can't be used."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
         super().__init__(
-            f"can't use the game database at {path}; check CHESS_COACH_DB_PATH points to a writable location, or delete the file to start fresh."
+            f"can't use the game database at {path}; check that CHESS_COACH_DB_PATH points to a readable, writable SQLite file."
+        )
+
+
+class UnreadableGameError(ChessCoachError):
+    """Raised when a stored game's PGN lacks a header or has a malformed one."""
+
+    def __init__(self, end_date: str, header: str | None = None) -> None:
+        self.end_date = end_date
+        self.header = header
+
+        header_message = f"{header} header" if header is not None else "headers"
+
+        super().__init__(
+            f"can't read your game from {end_date}: its PGN has no readable {header_message}; please report this as a bug."
         )
 
 
@@ -83,14 +98,14 @@ class Game:
     """A player's game, seen from their side of the board.
 
     Attributes:
-        end_date: The UTC day the game ended.
+        ended_at: The UTC datetime the game ended.
         opponent: The other player's Chess.com username, as Chess.com spells it.
         colour: The colour the player had.
         result: The game's result for the player.
         pgn: The full game in PGN.
     """
 
-    end_date: date
+    ended_at: datetime
     opponent: str
     colour: PlayerColour
     result: GameResult
@@ -101,28 +116,35 @@ def _to_game(_cursor: Cursor, row: tuple[str, str, str, str, str]) -> Game:
     """Build a Game from a games-table row; used as the cursor's row_factory."""
     username, end_date, colour, result, pgn = row
 
-    headers = _headers_from_pgn(pgn)
+    headers = chess.pgn.read_headers(io.StringIO(pgn))
+    if headers is None:
+        raise UnreadableGameError(end_date)
+
+    for header in REQUIRED_PGN_HEADERS:
+        if headers.get(header) is None:
+            raise UnreadableGameError(end_date, header)
+
     opponent = (
         headers["Black"]
         if headers["White"].lower() == username.lower()
         else headers["White"]
     )
 
+    try:
+        ended_at = datetime.strptime(
+            f"{headers['EndDate']} {headers['EndTime']}",
+            "%Y.%m.%d %H:%M:%S",
+        ).replace(tzinfo=UTC)
+    except ValueError as err:
+        raise UnreadableGameError(end_date, "EndDate or EndTime") from err
+
     return Game(
-        end_date=date.fromisoformat(end_date),
+        ended_at=ended_at,
         opponent=opponent,
         colour=PlayerColour(colour),
         result=GameResult(result),
         pgn=pgn,
     )
-
-
-def _headers_from_pgn(pgn: str) -> Headers:
-    """Return the PGN's headers, or raise ValueError if it has none."""
-    headers = chess.pgn.read_headers(io.StringIO(pgn))
-    if headers is None:
-        raise ValueError("Game pgn has no headers.")
-    return headers
 
 
 def _normalize_username(username: str) -> str:
@@ -142,20 +164,11 @@ def _initialize_database(db_path: Path) -> None:
         raise GameDatabaseError(db_path) from err
 
 
-def _end_time_from_pgn(pgn: str) -> datetime:
-    """Return when the game ended, from its PGN EndDate and EndTime headers."""
-    headers = _headers_from_pgn(pgn)
-
-    return datetime.strptime(
-        f"{headers['EndDate']} {headers['EndTime']}",
-        "%Y.%m.%d %H:%M:%S",
-    ).replace(tzinfo=UTC)
-
-
 def _get_latest_rapid_game(db_path: Path, username: str) -> Game | None:
     """Return the player's latest rapid game, or None if they have none."""
     with get_connection(db_path) as conn:
         cur = conn.cursor()
+        cur.row_factory = _to_game
         cur.execute(
             """--sql
             SELECT username, end_date, colour, result, pgn
@@ -171,13 +184,12 @@ def _get_latest_rapid_game(db_path: Path, username: str) -> Game | None:
             """,
             {"username": username},
         )
-        cur.row_factory = _to_game
         games: list[Game] = cur.fetchall()
 
     if not games:
         return None
 
-    return max(games, key=lambda game: _end_time_from_pgn(game.pgn))
+    return max(games, key=lambda game: game.ended_at)
 
 
 def load_latest_rapid_game(
@@ -197,10 +209,11 @@ def load_latest_rapid_game(
 
     Raises:
         InvalidUsernameError: The username has characters Chess.com doesn't allow.
-        GameDatabaseError: The database couldn't be used or holds an unreadable game.
+        GameDatabaseError: The database couldn't be used.
         UnknownPlayerError: Chess.com has no player with this username.
         ChesscomUnavailableError: Chess.com couldn't be reached or answered badly.
         NoRapidGamesError: The player has no rapid games in the synced months.
+        UnreadableGameError: A stored game's PGN lacks a header or has a bad one.
     """  # ruff: ignore[docstring-extraneous-exception]
     username = _normalize_username(username)
     chess_client = ChessClient(http_client, username)
@@ -223,7 +236,7 @@ def load_latest_rapid_game(
 
     try:
         game = _get_latest_rapid_game(db_path, username)
-    except (DatabaseError, ValueError, KeyError) as err:
+    except DatabaseError as err:
         raise GameDatabaseError(db_path) from err
 
     if game is None:

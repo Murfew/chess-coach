@@ -84,7 +84,7 @@ def explain(
             assert_never(game.result)
 
     console.print(
-        f"[dim]Latest rapid game:[/dim] {game.end_date} · vs {escape(game.opponent)} · {game.colour.capitalize()} · [{result_colour}]{game.result.capitalize()}[/{result_colour}]"
+        f"[dim]Latest rapid game:[/dim] {game.ended_at.date()} · vs {escape(game.opponent)} · {game.colour.capitalize()} · [{result_colour}]{game.result.capitalize()}[/{result_colour}]"
     )
 
 

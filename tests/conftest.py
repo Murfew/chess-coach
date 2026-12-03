@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from anthropic import Anthropic
 from anthropic.types import Message
-from fake_chesscom import TODAY, FakeChesscom, LoadGameWith
+from fake_chesscom import TODAY, FakeChesscom, LoadGameWith, utc
 from fake_claude import FAKE_API_KEY, ReplyWith
 from typer.testing import CliRunner
 
@@ -92,7 +92,7 @@ def db_path(tmp_path: Path) -> Path:
 def game() -> Game:
     """A White win against "bob" on `TODAY`, for tests that only print a game."""
     return Game(
-        end_date=TODAY,
+        ended_at=utc(TODAY),
         opponent="bob",
         colour=PlayerColour.WHITE,
         result=GameResult.WIN,
