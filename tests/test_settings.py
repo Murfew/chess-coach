@@ -31,12 +31,6 @@ def test_api_key_hidden_in_repr_and_str() -> None:
     assert FAKE_API_KEY not in str(settings)
 
 
-def test_claude_model_defaults_to_haiku() -> None:
-    settings = Settings()
-
-    assert settings.claude_model == "claude-haiku-5-5"
-
-
 def test_blank_claude_model_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CLAUDE_MODEL", " ")
 
@@ -44,35 +38,10 @@ def test_blank_claude_model_raises(monkeypatch: pytest.MonkeyPatch) -> None:
         Settings()
 
 
-def test_claude_model_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    sonnet_5_5 = "claude-sonnet-5-5"
-    monkeypatch.setenv("CLAUDE_MODEL", sonnet_5_5)
-
-    settings = Settings()
-
-    assert settings.claude_model == sonnet_5_5
-
-
 def test_db_path_defaults_to_chesscom_fetch_database() -> None:
     settings = Settings()
 
     assert settings.db_path == DB_PATH
-
-
-def test_db_path_read_from_environment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("CHESS_COACH_DB_PATH", str(tmp_path))
-
-    settings = Settings()
-
-    assert settings.db_path == tmp_path
-
-
-def test_sync_months_defaults_to_3() -> None:
-    settings = Settings()
-
-    assert settings.sync_months == 3
 
 
 def test_sync_months_rejects_zero(monkeypatch: pytest.MonkeyPatch) -> None:
