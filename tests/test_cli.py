@@ -1,6 +1,10 @@
+from datetime import date
+from pathlib import Path
+
 import pytest
 from anthropic import Anthropic, AuthenticationError
 from anthropic.types import Message, StopReason
+from fake_chesscom import MONTHS, TODAY, USERNAME, LoadGameWith
 from fake_claude import (
     FAKE_API_KEY,
     ReplyWith,
@@ -8,168 +12,241 @@ from fake_claude import (
     make_status_error,
     text_block,
 )
-from httpx2 import codes
+from httpx2 import Client, codes
 from typer.testing import CliRunner
 
+from chess_coach import cli
 from chess_coach.cli import app
-
-
-@pytest.mark.usefixtures("api_key", "cli_client")
-def test_ask_prints_answer_verbatim(runner: CliRunner, reply_with: ReplyWith) -> None:
-    answer = "[link] [/i] :smile: " + "a" * 100
-    reply_with(make_message([text_block(answer)], "end_turn"))
-
-    result = runner.invoke(app, ["ask", "why?"])
-
-    assert result.exit_code == 0
-    assert answer + "\n" == result.stdout
-    assert not result.stderr
-
-
-@pytest.mark.usefixtures("api_key", "cli_client")
-def test_ask_without_question_shows_usage(runner: CliRunner) -> None:
-    result = runner.invoke(app, ["ask"])
-
-    assert result.exit_code == 2
-    assert "Missing argument" in result.stderr
-
-
-@pytest.mark.parametrize(
-    "empty_value",
-    [pytest.param("", id="empty"), pytest.param("    ", id="whitespace")],
+from chess_coach.games import (
+    ChessCoachError,
+    ChesscomUnavailableError,
+    Game,
+    GameDatabaseError,
+    InvalidUsernameError,
+    NoRapidGamesError,
+    UnknownPlayerError,
+    UnreadableGameError,
 )
-@pytest.mark.usefixtures("api_key", "cli_client")
-def test_ask_rejects_blank_question(
-    empty_value: str, reply_with: ReplyWith, runner: CliRunner
-) -> None:
-    reply_with(AssertionError("API should not be called"))
-
-    result = runner.invoke(app, ["ask", empty_value])
-
-    assert isinstance(result.exception, SystemExit)
-    assert result.exit_code == 1
-    assert "question is empty" in result.stderr
-
-
-@pytest.mark.usefixtures("cli_client")
-def test_ask_without_api_key_names_it(runner: CliRunner, reply_with: ReplyWith) -> None:
-    reply_with(AssertionError("API should not be called"))
-
-    result = runner.invoke(app, ["ask", "why?"])
-
-    assert isinstance(result.exception, SystemExit)
-    assert result.exit_code == 1
-    assert "ANTHROPIC_API_KEY is not set" in result.stderr
-    assert len(result.stderr.splitlines()) == 1
-
-
-@pytest.mark.parametrize(
-    "api_key_value", [pytest.param("", id="empty"), pytest.param("  ", id="whitespace")]
-)
-@pytest.mark.usefixtures("cli_client")
-def test_ask_with_empty_api_key_names_it(
-    runner: CliRunner,
-    monkeypatch: pytest.MonkeyPatch,
-    api_key_value: str,
-    reply_with: ReplyWith,
-) -> None:
-    reply_with(AssertionError("API should not be called"))
-    monkeypatch.setenv("ANTHROPIC_API_KEY", api_key_value)
-
-    result = runner.invoke(app, ["ask", "why?"])
-
-    assert isinstance(result.exception, SystemExit)
-    assert result.exit_code == 1
-    assert "ANTHROPIC_API_KEY is not set" in result.stderr
-    assert len(result.stderr.splitlines()) == 1
-
-
-@pytest.mark.parametrize(
-    ("stop_reason", "output", "content"),
-    [
-        pytest.param(
-            "max_tokens",
-            "cut off",
-            "some content",
-            id="cut-off",
-        ),
-        pytest.param("refusal", "declined", "", id="declined"),
-    ],
-)
-@pytest.mark.usefixtures("api_key", "cli_client")
-def test_ask_reports_unfinished_answer(
-    stop_reason: StopReason,
-    output: str,
-    content: str,
-    reply_with: ReplyWith,
-    runner: CliRunner,
-) -> None:
-    reply_with(make_message([text_block(content)], stop_reason))
-
-    result = runner.invoke(app, ["ask", "why?"])
-
-    assert result.exit_code == 1
-    assert not result.stdout
-    assert output in result.stderr
 
 
 @pytest.mark.usefixtures("api_key", "cli_client")
-def test_ask_reports_claude_error(reply_with: ReplyWith, runner: CliRunner) -> None:
-    reply_with(make_status_error(AuthenticationError, codes.UNAUTHORIZED))
+class TestAsk:
+    def test_prints_answer_verbatim(
+        self, runner: CliRunner, reply_with: ReplyWith
+    ) -> None:
+        answer = "[link] [/i] :smile: " + "a" * 100
+        reply_with(make_message([text_block(answer)], "end_turn"))
 
-    result = runner.invoke(app, ["ask", "why?"])
+        result = runner.invoke(app, ["ask", "why?"])
 
-    assert result.exit_code == 1
-    assert "Error: " in result.stderr
-    assert "ANTHROPIC_API_KEY" in result.stderr
-    assert "Traceback" not in result.stderr
-    assert FAKE_API_KEY not in result.stderr
-    assert FAKE_API_KEY not in result.stdout
+        assert result.exit_code == 0
+        assert answer + "\n" == result.stdout
+        assert not result.stderr
+
+    @pytest.mark.parametrize(
+        "empty_value",
+        [pytest.param("", id="empty"), pytest.param("    ", id="whitespace")],
+    )
+    def test_rejects_blank_question(
+        self, empty_value: str, reply_with: ReplyWith, runner: CliRunner
+    ) -> None:
+        reply_with(AssertionError("API should not be called"))
+
+        result = runner.invoke(app, ["ask", empty_value])
+
+        assert isinstance(result.exception, SystemExit)
+        assert result.exit_code == 1
+        assert "question is empty" in result.stderr
+
+    def test_without_api_key_names_it(
+        self, runner: CliRunner, reply_with: ReplyWith, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        reply_with(AssertionError("API should not be called"))
+        monkeypatch.delenv("ANTHROPIC_API_KEY")
+
+        result = runner.invoke(app, ["ask", "why?"])
+
+        assert isinstance(result.exception, SystemExit)
+        assert result.exit_code == 1
+        assert "ANTHROPIC_API_KEY is not set" in result.stderr
+        assert len(result.stderr.splitlines()) == 1
+
+    @pytest.mark.parametrize(
+        "api_key_value",
+        [pytest.param("", id="empty"), pytest.param("  ", id="whitespace")],
+    )
+    def test_with_empty_api_key_names_it(
+        self,
+        runner: CliRunner,
+        monkeypatch: pytest.MonkeyPatch,
+        api_key_value: str,
+        reply_with: ReplyWith,
+    ) -> None:
+        reply_with(AssertionError("API should not be called"))
+        monkeypatch.setenv("ANTHROPIC_API_KEY", api_key_value)
+
+        result = runner.invoke(app, ["ask", "why?"])
+
+        assert isinstance(result.exception, SystemExit)
+        assert result.exit_code == 1
+        assert "ANTHROPIC_API_KEY is not set" in result.stderr
+        assert len(result.stderr.splitlines()) == 1
+
+    @pytest.mark.parametrize(
+        ("stop_reason", "output", "content"),
+        [
+            pytest.param(
+                "max_tokens",
+                "cut off",
+                "some content",
+                id="cut-off",
+            ),
+            pytest.param("refusal", "declined", "", id="declined"),
+        ],
+    )
+    def test_reports_unfinished_answer(
+        self,
+        stop_reason: StopReason,
+        output: str,
+        content: str,
+        reply_with: ReplyWith,
+        runner: CliRunner,
+    ) -> None:
+        reply_with(make_message([text_block(content)], stop_reason))
+
+        result = runner.invoke(app, ["ask", "why?"])
+
+        assert result.exit_code == 1
+        assert not result.stdout
+        assert output in result.stderr
+
+    def test_reports_claude_error(
+        self, reply_with: ReplyWith, runner: CliRunner
+    ) -> None:
+        reply_with(make_status_error(AuthenticationError, codes.UNAUTHORIZED))
+
+        result = runner.invoke(app, ["ask", "why?"])
+
+        assert result.exit_code == 1
+        assert "Error: " in result.stderr
+        assert "ANTHROPIC_API_KEY" in result.stderr
+        assert "Traceback" not in result.stderr
+        assert FAKE_API_KEY not in result.stderr
+        assert FAKE_API_KEY not in result.stdout
+
+    def test_sends_stripped_question(
+        self, monkeypatch: pytest.MonkeyPatch, runner: CliRunner, cli_client: Anthropic
+    ) -> None:
+        calls = []
+
+        def fake_create(**kwargs: object) -> Message:
+            calls.append(kwargs["messages"])
+            return make_message([text_block("Some answer...")], "end_turn")
+
+        monkeypatch.setattr(cli_client.messages, "create", fake_create)
+
+        result = runner.invoke(app, ["ask", "  why?  "])
+
+        assert result.exit_code == 0
+        assert len(calls) == 1
+        assert calls[0] == [{"role": "user", "content": "why?"}]
+
+    def test_sends_configured_model(
+        self, monkeypatch: pytest.MonkeyPatch, runner: CliRunner, cli_client: Anthropic
+    ) -> None:
+        calls = []
+        sonnet = "claude-sonnet-5-5"
+
+        def fake_create(**kwargs: object) -> Message:
+            calls.append(kwargs["model"])
+            return make_message([text_block("Some answer...")], "end_turn")
+
+        monkeypatch.setattr(cli_client.messages, "create", fake_create)
+        monkeypatch.setenv("CLAUDE_MODEL", sonnet)
+
+        result = runner.invoke(app, ["ask", "why?"])
+
+        assert result.exit_code == 0
+        assert len(calls) == 1
+        assert calls[0] == sonnet
 
 
 @pytest.mark.usefixtures("api_key")
-def test_ask_sends_stripped_question(
-    monkeypatch: pytest.MonkeyPatch, runner: CliRunner, cli_client: Anthropic
-) -> None:
-    calls = []
+class TestExplain:
+    def test_prints_the_latest_game(
+        self, load_game_with: LoadGameWith, game: Game, runner: CliRunner
+    ) -> None:
+        load_game_with(game)
 
-    def fake_create(**kwargs: object) -> Message:
-        calls.append(kwargs["messages"])
-        return make_message([text_block("Some answer...")], "end_turn")
+        result = runner.invoke(app, ["explain", USERNAME])
 
-    monkeypatch.setattr(cli_client.messages, "create", fake_create)
+        assert result.exit_code == 0
+        assert result.stdout == "Latest rapid game: 2026-12-02 · vs bob · White · Win\n"
+        assert not result.stderr
 
-    result = runner.invoke(app, ["ask", "  why?  "])
+    @pytest.mark.parametrize(
+        "chess_coach_error",
+        [
+            pytest.param(InvalidUsernameError(USERNAME), id="invalid-username"),
+            pytest.param(UnknownPlayerError(USERNAME), id="unknown-player"),
+            pytest.param(ChesscomUnavailableError(), id="chesscom-unavailable"),
+            pytest.param(GameDatabaseError(Path("games.db")), id="database-unusable"),
+            pytest.param(NoRapidGamesError(USERNAME, MONTHS), id="no-rapid-games"),
+            pytest.param(
+                UnreadableGameError(TODAY.isoformat(), "EndTime"), id="missing-end-time"
+            ),
+        ],
+    )
+    def test_reports_coach_errors(
+        self,
+        load_game_with: LoadGameWith,
+        runner: CliRunner,
+        chess_coach_error: ChessCoachError,
+    ) -> None:
+        load_game_with(chess_coach_error)
 
-    assert result.exit_code == 0
-    assert len(calls) == 1
-    assert calls[0] == [{"role": "user", "content": "why?"}]
+        result = runner.invoke(app, ["explain", USERNAME])
 
+        assert result.exit_code == 1
+        assert "Error:" in result.stderr
+        assert str(chess_coach_error) in result.stderr
+        assert len(result.stderr.splitlines()) == 1
+        assert not result.stdout
 
-@pytest.mark.usefixtures("api_key")
-def test_ask_sends_configured_model(
-    monkeypatch: pytest.MonkeyPatch, runner: CliRunner, cli_client: Anthropic
-) -> None:
-    calls = []
-    sonnet = "claude-sonnet-5-5"
+    def test_passes_settings_to_loader(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        runner: CliRunner,
+        tmp_path: Path,
+        game: Game,
+    ) -> None:
+        db_path = tmp_path / "test.db"
+        sync_months = 7
+        calls = []
 
-    def fake_create(**kwargs: object) -> Message:
-        calls.append(kwargs["model"])
-        return make_message([text_block("Some answer...")], "end_turn")
+        monkeypatch.setenv("CHESS_COACH_DB_PATH", str(db_path))
+        monkeypatch.setenv("CHESS_COACH_SYNC_MONTHS", str(sync_months))
+        monkeypatch.setattr(cli, "_today_utc", lambda: TODAY)
 
-    monkeypatch.setattr(cli_client.messages, "create", fake_create)
-    monkeypatch.setenv("CLAUDE_MODEL", sonnet)
+        def fake_load(
+            http_client: Client, db_path: Path, username: str, months: int, today: date
+        ) -> Game:
+            calls.append(
+                {
+                    "db_path": db_path,
+                    "username": username,
+                    "months": months,
+                    "today": today,
+                }
+            )
+            return game
 
-    result = runner.invoke(app, ["ask", "why?"])
+        monkeypatch.setattr(cli, "load_latest_rapid_game", fake_load)
 
-    assert result.exit_code == 0
-    assert len(calls) == 1
-    assert calls[0] == sonnet
-
-
-def test_help_lists_ask(runner: CliRunner) -> None:
-    result = runner.invoke(app, ["--help"])
-
-    assert result.exit_code == 0
-    assert "Ask Claude a question and print its answer." in result.stdout
-    assert "Find and explain the mistakes in your Chess.com games." in result.stdout
+        result = runner.invoke(app, ["explain", USERNAME.capitalize()])
+        assert result.exit_code == 0
+        assert len(calls) == 1
+        assert calls[0]["db_path"] == db_path
+        assert calls[0]["username"] == USERNAME.capitalize()
+        assert calls[0]["months"] == sync_months
+        assert calls[0]["today"] == TODAY

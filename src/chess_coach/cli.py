@@ -1,16 +1,24 @@
-from typing import Annotated
+from datetime import UTC, date, datetime
+from typing import Annotated, assert_never
 
 import typer
+from httpx2 import Client
 from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
 
 from chess_coach.claude import ClaudeError, build_client, get_answer
+from chess_coach.games import ChessCoachError, GameResult, load_latest_rapid_game
 from chess_coach.settings import Settings
 
 app = typer.Typer()
-console = Console()
-err_console = Console(stderr=True)
+console = Console(soft_wrap=True, highlight=False)
+err_console = Console(stderr=True, soft_wrap=True)
+
+
+def _today_utc() -> date:
+    """Return today's date in UTC; a separate function so tests can fix the date."""
+    return datetime.now(tz=UTC).date()
 
 
 def _print_error(message: str) -> None:
@@ -47,6 +55,40 @@ def main() -> None:
 
 
 @app.command()
+def explain(
+    username: Annotated[str, typer.Argument(help="Your Chess.com username.")],
+) -> None:
+    """Sync your recent Chess.com games and show your latest rapid game."""
+    settings = _load_settings()
+    with Client() as http_client:
+        try:
+            game = load_latest_rapid_game(
+                http_client,
+                settings.db_path,
+                username,
+                settings.sync_months,
+                _today_utc(),
+            )
+        except ChessCoachError as err:
+            _print_error(str(err))
+            raise typer.Exit(1) from err
+
+    match game.result:
+        case GameResult.WIN:
+            result_colour = "green"
+        case GameResult.DRAW:
+            result_colour = "yellow"
+        case GameResult.LOSS:
+            result_colour = "red"
+        case _:
+            assert_never(game.result)
+
+    console.print(
+        f"[dim]Latest rapid game:[/dim] {game.ended_at.date()} · vs {escape(game.opponent)} · {game.colour.capitalize()} · [{result_colour}]{game.result.capitalize()}[/{result_colour}]"
+    )
+
+
+@app.command()
 def ask(
     question: Annotated[
         str, typer.Argument(help="The question to ask Claude, in quotes.")
@@ -72,9 +114,7 @@ def ask(
 
     match outcome:
         case "answered":
-            console.print(
-                answer, soft_wrap=True, highlight=False, markup=False, emoji=False
-            )
+            console.print(answer, markup=False, emoji=False)
         case "cut off":
             err_console.print(
                 "[yellow]Stopped:[/yellow] Claude's answer was cut off before it finished; try a narrower question."

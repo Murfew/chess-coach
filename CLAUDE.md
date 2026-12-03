@@ -35,7 +35,7 @@ Finds the mistakes in my Chess.com games with Stockfish and has Claude explain t
   - Link build order with "blocked by" when one issue needs another.
   - "Done when" always includes the Commands checks passing, and a README update when user-facing behaviour changes. Answers to "Decide before coding" go in the PR description.
   - Check every link loads and every API claim against current docs before showing the draft.
-- Size: one issue is one small PR, reviewable in a few minutes (about 300 changed lines or half a day of work at most). If a ticket won't fit, split it into several issues in the same milestone, each with its own acceptance criteria.
+- Size: one issue is one small PR, reviewable in a few minutes (about 400 changed lines, not counting lockfiles, or half a day of work at most). If a ticket won't fit, split it into several issues in the same milestone, each with its own acceptance criteria.
 - Branches: `<type>/<issue#>-<slug>` with the same types as commits (e.g. `feat/1-ask-command`), created with `gh issue develop <n> --checkout --name <branch>` so it is linked to the issue.
 - Pull requests: you write the title and description from the template, with `Closes #<n>`, and open it with `gh pr create`. Testing gets up to 3 bullets; each "Decide before coding" answer is one line.
 - Never push to `main`, merge, approve, close an issue by hand, or change repo settings without asking. Merging is my review.

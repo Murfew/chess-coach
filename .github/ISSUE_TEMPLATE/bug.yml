@@ -20,3 +20,13 @@ body:
       label: Steps to reproduce
       value: |
         1. 
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: Checkboxes a reviewer can tick.
+      value: |
+        - [ ] a test fails before the fix and passes after it
+        - [ ] `uv run pytest`, `ruff check`, `ruff format --check` and `mypy src tests` pass
+    validations:
+      required: true

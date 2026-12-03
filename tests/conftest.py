@@ -1,18 +1,33 @@
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from anthropic import Anthropic
 from anthropic.types import Message
+from fake_chesscom import TODAY, FakeChesscom, LoadGameWith, utc
 from fake_claude import FAKE_API_KEY, ReplyWith
 from typer.testing import CliRunner
 
 from chess_coach import cli
+from chess_coach.games import Game, GameResult, PlayerColour
+from chess_coach.settings import Settings
+
+
+def _settings_env_names() -> set[str]:
+    """Return the environment variable names `Settings` reads."""
+    prefix = Settings.model_config.get("env_prefix", "")
+    names = set()
+    for name, field in Settings.model_fields.items():
+        alias = field.validation_alias
+        names.add(alias if isinstance(alias, str) else f"{prefix}{name}")
+    return {name.upper() for name in names}
 
 
 @pytest.fixture(autouse=True)
 def isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Keep the real environment and `.env` out of every test."""
-    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_MODEL"):
+    # The SDK reads ANTHROPIC_AUTH_TOKEN itself; Settings doesn't declare it.
+    for name in _settings_env_names() | {"ANTHROPIC_AUTH_TOKEN"}:
         monkeypatch.delenv(name, raising=False)
     # Settings reads `.env` from the working directory, so run somewhere empty.
     monkeypatch.chdir(tmp_path)
@@ -57,3 +72,45 @@ def cli_client(client: Anthropic, monkeypatch: pytest.MonkeyPatch) -> Anthropic:
     # cli imported build_client by name, so the patch must target cli's copy.
     monkeypatch.setattr(cli, "build_client", lambda api_key: client)
     return client
+
+
+@pytest.fixture
+def chesscom() -> Iterator[FakeChesscom]:
+    """A fake Chess.com with no games; tests add games or set a failure."""
+    fake = FakeChesscom()
+    yield fake
+    fake.client.close()
+
+
+@pytest.fixture
+def db_path(tmp_path: Path) -> Path:
+    """A database path in a folder that doesn't exist yet."""
+    return tmp_path / "data" / "games.db"
+
+
+@pytest.fixture
+def game() -> Game:
+    """A White win against "bob" on `TODAY`, for tests that only print a game."""
+    return Game(
+        ended_at=utc(TODAY),
+        opponent="bob",
+        colour=PlayerColour.WHITE,
+        result=GameResult.WIN,
+        pgn="",
+    )
+
+
+@pytest.fixture
+def load_game_with(monkeypatch: pytest.MonkeyPatch) -> LoadGameWith:
+    """Make the CLI's game loader return the given game or raise the error."""
+
+    def set_outcome(outcome: Game | Exception) -> None:
+        def fake_load(*args: object, **kwargs: object) -> Game:
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        # cli imported the loader by name, so the patch must target cli's copy.
+        monkeypatch.setattr(cli, "load_latest_rapid_game", fake_load)
+
+    return set_outcome

@@ -34,7 +34,7 @@ from chess_coach.claude import (
     MAX_TOKENS,
     READ_TIMEOUT,
     ClaudeError,
-    Result,
+    ClaudeResult,
     build_client,
     get_answer,
 )
@@ -56,7 +56,7 @@ def test_returns_text_after_thinking_block(
 
     result = get_answer(client, MODEL, QUESTION)
 
-    assert result == Result(answer=answer, outcome="answered")
+    assert result == ClaudeResult(answer=answer, outcome="answered")
 
 
 def test_refusal_without_text_is_declined(
@@ -66,7 +66,7 @@ def test_refusal_without_text_is_declined(
 
     result = get_answer(client, MODEL, QUESTION)
 
-    assert result == Result(answer="", outcome="declined")
+    assert result == ClaudeResult(answer="", outcome="declined")
 
 
 @pytest.mark.parametrize(
@@ -93,7 +93,7 @@ def test_cut_off_outcomes(
 
     result = get_answer(client, MODEL, QUESTION)
 
-    assert result == Result(answer="", outcome="cut off")
+    assert result == ClaudeResult(answer="", outcome="cut off")
 
 
 @pytest.mark.parametrize(

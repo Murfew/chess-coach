@@ -31,7 +31,7 @@ class ClaudeError(Exception):
     """
 
 
-class Result(NamedTuple):
+class ClaudeResult(NamedTuple):
     """Claude's answer and whether it is complete.
 
     Attributes:
@@ -77,7 +77,7 @@ def build_client(api_key: str) -> Anthropic:
     )
 
 
-def get_answer(client: Anthropic, model: str, question: str) -> Result:
+def get_answer(client: Anthropic, model: str, question: str) -> ClaudeResult:
     """Ask Claude one question.
 
     Args:
@@ -143,4 +143,4 @@ def get_answer(client: Anthropic, model: str, question: str) -> Result:
     if outcome == "answered" and not text:
         raise ClaudeError("Claude's answer contained no text")
 
-    return Result(answer=text, outcome=outcome)
+    return ClaudeResult(answer=text, outcome=outcome)

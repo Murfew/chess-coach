@@ -23,20 +23,30 @@ cp .env.example .env   # then add your ANTHROPIC_API_KEY
 
 ## Usage
 
-Set `ANTHROPIC_API_KEY` in `.env` or your environment. To use another model,
-set `CLAUDE_MODEL` (default: `claude-haiku-5-5`).
+Show your latest rapid game, synced from Chess.com first:
 
-Ask Claude a question:
+```bash
+uv run chess-coach explain your-username
+# Latest rapid game: 2026-12-02 · vs bob · White · Win
+```
+
+Ask Claude a question; the answer goes to stdout, so `> answer.md` saves it:
 
 ```bash
 uv run chess-coach ask "Why is the Italian Game considered solid for beginners?"
 ```
 
-The answer goes to stdout exactly as Claude wrote it, so `> answer.md` saves it.
-If the answer is cut off, Claude declines, or the call fails, `chess-coach`
-prints one line to stderr and exits with status 1.
+Errors print one line to stderr and exit with status 1. Run
+`uv run chess-coach --help` to list commands.
 
-Run `uv run chess-coach --help` to list commands.
+Settings come from `.env` or your environment:
+
+| Variable                  | Default                   | Purpose                 |
+| ------------------------- | ------------------------- | ----------------------- |
+| `ANTHROPIC_API_KEY`       | required                  | Every command needs it  |
+| `CLAUDE_MODEL`            | `claude-haiku-5-5`        | Model `ask` uses        |
+| `CHESS_COACH_SYNC_MONTHS` | `3`                       | Months of games to sync |
+| `CHESS_COACH_DB_PATH`     | chesscom-fetch's database | Where games are stored  |
 
 ## Development
 
