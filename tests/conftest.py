@@ -4,11 +4,12 @@ from pathlib import Path
 import pytest
 from anthropic import Anthropic
 from anthropic.types import Message
-from fake_chesscom import FakeChesscom
+from fake_chesscom import TODAY, FakeChesscom, LoadGameWith
 from fake_claude import FAKE_API_KEY, ReplyWith
 from typer.testing import CliRunner
 
 from chess_coach import cli
+from chess_coach.games import Game, GameResult, PlayerColour
 from chess_coach.settings import Settings
 
 
@@ -85,3 +86,31 @@ def chesscom() -> Iterator[FakeChesscom]:
 def db_path(tmp_path: Path) -> Path:
     """A database path in a folder that doesn't exist yet."""
     return tmp_path / "data" / "games.db"
+
+
+@pytest.fixture
+def game() -> Game:
+    """A White win against "bob" on `TODAY`, for tests that only print a game."""
+    return Game(
+        end_date=TODAY,
+        opponent="bob",
+        colour=PlayerColour.WHITE,
+        result=GameResult.WIN,
+        pgn="",
+    )
+
+
+@pytest.fixture
+def load_game_with(monkeypatch: pytest.MonkeyPatch) -> LoadGameWith:
+    """Make the CLI's game loader return the given game or raise the error."""
+
+    def set_outcome(outcome: Game | Exception) -> None:
+        def fake_load(*args: object, **kwargs: object) -> Game:
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        # cli imported the loader by name, so the patch must target cli's copy.
+        monkeypatch.setattr(cli, "load_latest_rapid_game", fake_load)
+
+    return set_outcome

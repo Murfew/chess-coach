@@ -1,12 +1,16 @@
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import TypedDict
 
-from chesscom_fetch.domain import Colour
 from httpx2 import Client, MockTransport, Request, Response, TransportError
+
+from chess_coach.games import Game, PlayerColour
 
 USERNAME = "alice"
 TODAY = date(2026, 12, 2)
 API_BASE = "https://api.chess.com/pub/player"
+
+type LoadGameWith = Callable[[Game | Exception], None]
 
 
 class ApiPlayer(TypedDict):
@@ -31,20 +35,27 @@ class ApiGame(TypedDict):
 
 
 def api_game(
-    end: datetime, time_class: str = "rapid", colour: Colour = Colour.WHITE
+    end: datetime,
+    time_class: str = "rapid",
+    colour: PlayerColour = PlayerColour.WHITE,
+    username: str = USERNAME,
 ) -> ApiGame:
-    """Build one game as the Chess.com API sends it, won by `USERNAME`.
+    """Build one game as the Chess.com API sends it, won by the player.
 
     Args:
         end: When the game ended, in UTC.
         time_class: The API's time class, such as "rapid" or "blitz".
-        colour: The colour `USERNAME` had.
+        colour: The colour the player had.
+        username: The player's name as Chess.com spells it, in both the JSON
+            and the PGN; defaults to USERNAME.
 
     Returns:
         The game's JSON as a dict; its `end_time` and PGN headers agree.
     """
     white, black = (
-        (USERNAME, "opponent") if colour is Colour.WHITE else ("opponent", USERNAME)
+        (username, "opponent")
+        if colour is PlayerColour.WHITE
+        else ("opponent", username)
     )
     pgn = (
         f'[White "{white}"]\n'
@@ -66,12 +77,12 @@ def api_game(
         "white": {
             "username": white,
             "rating": 1500,
-            "result": "win" if white == USERNAME else "resigned",
+            "result": "win" if white == username else "resigned",
         },
         "black": {
             "username": black,
             "rating": 1500,
-            "result": "win" if black == USERNAME else "resigned",
+            "result": "win" if black == username else "resigned",
         },
     }
 
