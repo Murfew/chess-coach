@@ -35,16 +35,27 @@ def isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 @pytest.fixture
 def client() -> Anthropic:
-    """A real client with a dummy key; tests replace `client.messages.create`."""
+    """A real client with a dummy key; tests replace its `create`."""
     return Anthropic(api_key=FAKE_API_KEY, max_retries=0)
 
 
 @pytest.fixture
-def reply_with(client: Anthropic, monkeypatch: pytest.MonkeyPatch) -> ReplyWith:
-    """Make `client.messages.create` return the given message or raise the error."""
+def sent_requests() -> list[dict[str, object]]:
+    """The keyword arguments of each `create` call, in order."""
+    return []
+
+
+@pytest.fixture
+def reply_with(
+    client: Anthropic,
+    monkeypatch: pytest.MonkeyPatch,
+    sent_requests: list[dict[str, object]],
+) -> ReplyWith:
+    """Make `client.messages.create` return the given message or raise."""
 
     def set_reply(reply: Message | Exception) -> None:
         def fake_create(**kwargs: object) -> Message:
+            sent_requests.append(kwargs)
             if isinstance(reply, Exception):
                 raise reply
             return reply

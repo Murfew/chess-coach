@@ -2,8 +2,8 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from anthropic import Anthropic, AuthenticationError
-from anthropic.types import Message, StopReason
+from anthropic import AuthenticationError
+from anthropic.types import StopReason
 from fake_chesscom import MONTHS, TODAY, USERNAME, LoadGameWith
 from fake_claude import (
     FAKE_API_KEY,
@@ -135,40 +135,36 @@ class TestAsk:
         assert FAKE_API_KEY not in result.stdout
 
     def test_sends_stripped_question(
-        self, monkeypatch: pytest.MonkeyPatch, runner: CliRunner, cli_client: Anthropic
+        self,
+        reply_with: ReplyWith,
+        sent_requests: list[dict[str, object]],
+        runner: CliRunner,
     ) -> None:
-        calls = []
-
-        def fake_create(**kwargs: object) -> Message:
-            calls.append(kwargs["messages"])
-            return make_message([text_block("Some answer...")], "end_turn")
-
-        monkeypatch.setattr(cli_client.messages, "create", fake_create)
+        reply_with(make_message([text_block("Some answer...")], "end_turn"))
 
         result = runner.invoke(app, ["ask", "  why?  "])
 
         assert result.exit_code == 0
-        assert len(calls) == 1
-        assert calls[0] == [{"role": "user", "content": "why?"}]
+        assert len(sent_requests) == 1
+        assert sent_requests[0]["messages"] == [{"role": "user", "content": "why?"}]
 
     def test_sends_configured_model(
-        self, monkeypatch: pytest.MonkeyPatch, runner: CliRunner, cli_client: Anthropic
+        self,
+        reply_with: ReplyWith,
+        sent_requests: list[dict[str, object]],
+        runner: CliRunner,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        calls = []
         sonnet = "claude-sonnet-5-5"
+        reply_with(make_message([text_block("Some answer...")], "end_turn"))
 
-        def fake_create(**kwargs: object) -> Message:
-            calls.append(kwargs["model"])
-            return make_message([text_block("Some answer...")], "end_turn")
-
-        monkeypatch.setattr(cli_client.messages, "create", fake_create)
         monkeypatch.setenv("CLAUDE_MODEL", sonnet)
 
         result = runner.invoke(app, ["ask", "why?"])
 
         assert result.exit_code == 0
-        assert len(calls) == 1
-        assert calls[0] == sonnet
+        assert len(sent_requests) == 1
+        assert sent_requests[0]["model"] == sonnet
 
 
 @pytest.mark.usefixtures("api_key")
