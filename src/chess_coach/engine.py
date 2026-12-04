@@ -6,9 +6,11 @@ from chess_coach.games import PlayerColour
 def win_chance(score: PovScore, colour: PlayerColour) -> float:
     """Return the player's chance of winning from an engine score.
 
-    Uses the Lichess win-chance model. A mate still to come gives 0.999 to
-    the player giving it and 0.001 to the player facing it; a mate already
-    on the board gives 1.0 and 0.0.
+    Uses the Lichess win-chance model, which caps scores at ±1000 centipawns.
+    A mate still to come gives the side giving it just under 1.0, less the
+    further off it is: 0.999 for mate in 3 or fewer, falling to 0.983 from
+    mate in 10. The side facing it gets the rest. A mate already on the
+    board gives exactly 1.0 or 0.0.
 
     Args:
         score: Engine score, from either side's point of view.

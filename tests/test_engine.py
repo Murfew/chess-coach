@@ -31,26 +31,45 @@ def test_ignores_which_side_scored() -> None:
 
 
 @pytest.mark.parametrize(
-    ("player_colour", "chess_colour"),
-    [(PlayerColour.WHITE, chess.WHITE), (PlayerColour.BLACK, chess.BLACK)],
+    ("moves_to_mate", "expected_result"), [(1, 0.999), (3, 0.999), (4, 0.998)]
 )
-def test_with_mate_for_player(player_colour: PlayerColour, chess_colour: bool) -> None:
-    score = PovScore(Mate(3), chess_colour)
+def test_with_mate_for_player(moves_to_mate: int, expected_result: float) -> None:
+    score = PovScore(Mate(moves_to_mate), chess.WHITE)
 
-    result = win_chance(score, player_colour)
+    result = win_chance(score, PlayerColour.WHITE)
 
-    assert result == pytest.approx(0.999)
+    assert result == pytest.approx(expected_result)
 
 
 @pytest.mark.parametrize(
-    ("player_colour", "chess_colour"),
-    [(PlayerColour.WHITE, chess.WHITE), (PlayerColour.BLACK, chess.BLACK)],
+    ("moves_to_mate", "expected_result"), [(9, 0.012), (10, 0.017), (15, 0.017)]
 )
-def test_with_mate_against_player(
-    player_colour: PlayerColour, chess_colour: bool
-) -> None:
-    score = PovScore(Mate(-2), chess_colour)
+def test_with_mate_against_player(moves_to_mate: int, expected_result: float) -> None:
+    score = PovScore(Mate(-moves_to_mate), chess.WHITE)
 
-    result = win_chance(score, player_colour)
+    result = win_chance(score, PlayerColour.WHITE)
 
-    assert result == pytest.approx(0.001)
+    assert result == pytest.approx(expected_result)
+
+
+@pytest.mark.parametrize(
+    ("turn_player", "expected_result"), [(chess.WHITE, 0), (chess.BLACK, 1)]
+)
+def test_with_mate_on_the_board(turn_player: bool, expected_result: float) -> None:
+    score = PovScore(Mate(0), turn_player)
+
+    result = win_chance(score, PlayerColour.WHITE)
+
+    assert result == expected_result
+
+
+@pytest.mark.parametrize(
+    "high_score",
+    [pytest.param(1000, id="boundary"), pytest.param(10000, id="past-boundary")],
+)
+def test_score_at_or_above_cap_has_no_effect(high_score: int) -> None:
+    score = PovScore(Cp(high_score), chess.WHITE)
+
+    result = win_chance(score, PlayerColour.WHITE)
+
+    assert result == pytest.approx(0.975)
