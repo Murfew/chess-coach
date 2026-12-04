@@ -2,9 +2,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from anthropic import NOT_GIVEN, Anthropic
-from anthropic.lib._parse._response import parse_response
-from anthropic.types import Message, ParsedMessage
+from anthropic import Anthropic
+from anthropic.types import Message
 from fake_chesscom import TODAY, FakeChesscom, LoadGameWith, utc
 from fake_claude import FAKE_API_KEY, ReplyWith
 from typer.testing import CliRunner
@@ -36,13 +35,13 @@ def isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 @pytest.fixture
 def client() -> Anthropic:
-    """A real client with a dummy key; tests replace its `create` and `parse`."""
+    """A real client with a dummy key; tests replace its `create`."""
     return Anthropic(api_key=FAKE_API_KEY, max_retries=0)
 
 
 @pytest.fixture
 def sent_requests() -> list[dict[str, object]]:
-    """The keyword arguments of each `create` or `parse` call, in order."""
+    """The keyword arguments of each `create` call, in order."""
     return []
 
 
@@ -52,7 +51,7 @@ def reply_with(
     monkeypatch: pytest.MonkeyPatch,
     sent_requests: list[dict[str, object]],
 ) -> ReplyWith:
-    """Make `client.messages.create` and `parse` return the given message or raise."""
+    """Make `client.messages.create` return the given message or raise."""
 
     def set_reply(reply: Message | Exception) -> None:
         def fake_create(**kwargs: object) -> Message:
@@ -61,15 +60,7 @@ def reply_with(
                 raise reply
             return reply
 
-        def fake_parse(**kwargs: object) -> ParsedMessage[object]:
-            # The SDK's own parser, so a bad answer fails exactly as in a real call.
-            return parse_response(
-                response=fake_create(**kwargs),
-                output_format=kwargs.get("output_format", NOT_GIVEN),
-            )
-
         monkeypatch.setattr(client.messages, "create", fake_create)
-        monkeypatch.setattr(client.messages, "parse", fake_parse)
 
     return set_reply
 

@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from typing import Annotated, Literal, NamedTuple, Self, assert_never
+from typing import Literal, NamedTuple, assert_never
 
 from anthropic import (
     Anthropic,
@@ -13,16 +13,12 @@ from anthropic import (
     PermissionDeniedError,
     RateLimitError,
     Timeout,
+    transform_schema,
 )
-from anthropic.types import StopReason, TextBlock
+from anthropic.types import ContentBlock, StopReason, TextBlock
 from pydantic import (
     BaseModel,
-    ConfigDict,
-    Field,
-    PositiveInt,
-    StringConstraints,
     ValidationError,
-    model_validator,
 )
 
 MAX_TOKENS = 16_000
@@ -31,8 +27,6 @@ CONNECT_TIMEOUT = 5
 READ_TIMEOUT = 300
 
 type Outcome = Literal["answered", "cut off", "declined"]
-SAN_PATTERN = r"^(?:O-O(?:-O)?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h](?:x[a-h])?(?:[2-7]|[18]=[QRBN]))[+#]?$"
-SanMove = Annotated[str, Field(pattern=SAN_PATTERN)]
 
 
 class ClaudeError(Exception):
@@ -54,30 +48,6 @@ class ClaudeResult(NamedTuple):
 
     answer: str
     outcome: Outcome
-
-
-class MistakeExplanation(BaseModel):
-    """Claude's explanation of one mistake in the player's game."""
-
-    model_config = ConfigDict(frozen=True)
-
-    move_number: PositiveInt = Field(description="The move number of the mistake.")
-    move_played: SanMove = Field(
-        description="The move the player made, in SAN, without annotations like ! or ?."
-    )
-    better_move: SanMove = Field(
-        description="The move the player should have made instead, in SAN, without annotations like ! or ?."
-    )
-    why: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] = Field(
-        description="A short, plain-words explanation of why the better move is better."
-    )
-
-    @model_validator(mode="after")
-    def check_moves_differ(self) -> Self:
-        """Reject an answer that recommends the move the player already made."""
-        if self.move_played == self.better_move:
-            raise ValueError("better_move must differ from move_played")
-        return self
 
 
 def _stop_reason_to_outcome(stop_reason: StopReason | None) -> Outcome:
@@ -137,6 +107,11 @@ def _call_claude[R](send: Callable[[], R], model: str) -> R:
         ) from err
 
 
+def _join_text_blocks(content: list[ContentBlock]) -> str:
+    """Join the text blocks of Claude's reply, skipping thinking and other blocks."""
+    return "".join(block.text for block in content if isinstance(block, TextBlock))
+
+
 def build_client(api_key: str) -> Anthropic:
     """Create a Claude client that uses only the given API key.
 
@@ -173,20 +148,20 @@ def get_structured_answer[M: BaseModel](
         ClaudeError: The call failed, or Claude declined, was cut off or gave
             an answer that doesn't match `output_format`.
     """
-    try:
-        response = _call_claude(
-            lambda: client.messages.parse(
-                model=model,
-                messages=[{"role": "user", "content": question}],
-                max_tokens=MAX_TOKENS,
-                output_format=output_format,
-            ),
-            model,
-        )
-    except ValidationError as err:
-        raise ClaudeError(
-            "Claude's answer was incomplete or not in the expected format; try again"
-        ) from err
+    response = _call_claude(
+        lambda: client.messages.create(
+            model=model,
+            messages=[{"role": "user", "content": question}],
+            max_tokens=MAX_TOKENS,
+            output_config={
+                "format": {
+                    "type": "json_schema",
+                    "schema": transform_schema(output_format),
+                }
+            },
+        ),
+        model,
+    )
 
     outcome = _stop_reason_to_outcome(response.stop_reason)
     match outcome:
@@ -201,9 +176,16 @@ def get_structured_answer[M: BaseModel](
         case _:
             assert_never(outcome)
 
-    answer = response.parsed_output
-    if answer is None:
+    text = _join_text_blocks(response.content)
+    if not text:
         raise ClaudeError("Claude's answer contained no structured output")
+
+    try:
+        answer = output_format.model_validate_json(text)
+    except ValidationError as err:
+        raise ClaudeError(
+            "Claude's answer was not in the expected format; try again"
+        ) from err
 
     return answer
 
@@ -233,9 +215,7 @@ def get_answer(client: Anthropic, model: str, question: str) -> ClaudeResult:
 
     outcome = _stop_reason_to_outcome(response.stop_reason)
 
-    text = "".join(
-        block.text for block in response.content if isinstance(block, TextBlock)
-    )
+    text = _join_text_blocks(response.content)
 
     if outcome == "answered" and not text:
         raise ClaudeError("Claude's answer contained no text")

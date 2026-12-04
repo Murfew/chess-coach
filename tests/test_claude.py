@@ -1,5 +1,4 @@
 import re
-from typing import NoReturn
 
 import pytest
 from anthropic import (
@@ -38,14 +37,12 @@ from chess_coach.claude import (
     READ_TIMEOUT,
     ClaudeError,
     ClaudeResult,
-    MistakeExplanation,
     Outcome,
-    _call_claude,
-    _stop_reason_to_outcome,
     build_client,
     get_answer,
     get_structured_answer,
 )
+from chess_coach.explanation import MistakeExplanation
 
 QUESTION = "Some question..."
 OVERLOADED = 529
@@ -61,53 +58,46 @@ class TestBuildClient:
         assert client.timeout.read == READ_TIMEOUT
 
 
-class TestStopReasonToOutcome:
-    @pytest.mark.parametrize(
-        ("stop_reason", "outcome"),
-        [
-            pytest.param("end_turn", "answered", id="end-turn"),
-            pytest.param("refusal", "declined", id="refusal"),
-            pytest.param("max_tokens", "cut off", id="max-tokens"),
-            pytest.param(
-                "model_context_window_exceeded", "cut off", id="context-window"
-            ),
-        ],
-    )
-    def test_maps_known_reasons(
+class TestGetAnswer:
+    def test_sends_request(
         self,
-        stop_reason: StopReason,
-        outcome: Outcome,
+        reply_with: ReplyWith,
+        sent_requests: list[dict[str, object]],
+        client: Anthropic,
     ) -> None:
-        assert _stop_reason_to_outcome(stop_reason) == outcome
+        reply_with(make_message([text_block("some answer...")], "end_turn"))
 
-    @pytest.mark.parametrize(
-        ("stop_reason", "expected_fragment"),
-        [
-            pytest.param("stop_sequence", "stop_sequence", id="stop-sequence"),
-            pytest.param("pause_turn", "pause_turn", id="pause-turn"),
-            pytest.param("tool_use", "tool_use", id="tool-use"),
-            pytest.param(None, "no stop reason", id="no-stop-reason"),
-        ],
-    )
-    def test_unexpected_reason_raises(
+        get_answer(client, MODEL, QUESTION)
+
+        assert len(sent_requests) == 1
+        assert sent_requests[0]["model"] == MODEL
+        assert sent_requests[0]["max_tokens"] == MAX_TOKENS
+        assert sent_requests[0]["messages"] == [{"role": "user", "content": QUESTION}]
+
+    def test_returns_text_after_thinking_block(
+        self, reply_with: ReplyWith, client: Anthropic
+    ) -> None:
+        answer = "Answer to the question..."
+        reply_with(
+            make_message(
+                [thinking_block(), text_block(answer)],
+                "end_turn",
+            )
+        )
+
+        result = get_answer(client, MODEL, QUESTION)
+
+        assert result == ClaudeResult(answer=answer, outcome="answered")
+
+    def test_answered_without_text_raises(
         self,
-        stop_reason: StopReason | None,
-        expected_fragment: str,
+        reply_with: ReplyWith,
+        client: Anthropic,
     ) -> None:
-        with pytest.raises(ClaudeError, match=expected_fragment):
-            _stop_reason_to_outcome(stop_reason)
+        reply_with(make_message([text_block("")], "end_turn"))
 
-
-class TestCallClaude:
-    def test_returns_send_result(self) -> None:
-        response = object()
-
-        def send() -> object:
-            return response
-
-        result = _call_claude(send, MODEL)
-
-        assert result is response
+        with pytest.raises(ClaudeError):
+            get_answer(client, MODEL, QUESTION)
 
     @pytest.mark.parametrize(
         ("error", "expected_fragment"),
@@ -198,73 +188,16 @@ class TestCallClaude:
             ),
         ],
     )
-    def test_api_errors_become_claude_error(
+    def test_api_error_becomes_claude_error(
         self,
+        reply_with: ReplyWith,
+        client: Anthropic,
         error: Exception,
         expected_fragment: str,
     ) -> None:
-        def send() -> NoReturn:
-            raise error
-
-        with pytest.raises(ClaudeError, match=re.escape(expected_fragment)) as excinfo:
-            _call_claude(send, MODEL)
-
-        assert excinfo.value.__cause__ is error
-
-
-class TestGetAnswer:
-    def test_sends_request(
-        self,
-        reply_with: ReplyWith,
-        sent_requests: list[dict[str, object]],
-        client: Anthropic,
-    ) -> None:
-        reply_with(make_message([text_block("some answer...")], "end_turn"))
-
-        get_answer(client, MODEL, QUESTION)
-
-        assert len(sent_requests) == 1
-        assert sent_requests[0]["model"] == MODEL
-        assert sent_requests[0]["max_tokens"] == MAX_TOKENS
-        assert sent_requests[0]["messages"] == [{"role": "user", "content": QUESTION}]
-
-    def test_returns_text_after_thinking_block(
-        self, reply_with: ReplyWith, client: Anthropic
-    ) -> None:
-        answer = "Answer to the question..."
-        reply_with(
-            make_message(
-                [thinking_block(), text_block(answer)],
-                "end_turn",
-            )
-        )
-
-        result = get_answer(client, MODEL, QUESTION)
-
-        assert result == ClaudeResult(answer=answer, outcome="answered")
-
-    def test_answered_without_text_raises(
-        self,
-        reply_with: ReplyWith,
-        client: Anthropic,
-    ) -> None:
-        reply_with(make_message([text_block("")], "end_turn"))
-
-        with pytest.raises(ClaudeError):
-            get_answer(client, MODEL, QUESTION)
-
-    def test_api_error_becomes_claude_error(
-        self, reply_with: ReplyWith, client: Anthropic
-    ) -> None:
-        error = make_status_error(
-            AuthenticationError,
-            codes.UNAUTHORIZED,
-        )
         reply_with(error)
 
-        with pytest.raises(
-            ClaudeError,
-        ) as excinfo:
+        with pytest.raises(ClaudeError, match=re.escape(expected_fragment)) as excinfo:
             get_answer(client, MODEL, QUESTION)
 
         assert excinfo.value.__cause__ is error
@@ -298,9 +231,30 @@ class TestGetAnswer:
 
         assert result == ClaudeResult(answer="", outcome=expected_outcome)
 
+    @pytest.mark.parametrize(
+        ("stop_reason", "expected_fragment"),
+        [
+            pytest.param("stop_sequence", "stop_sequence", id="stop-sequence"),
+            pytest.param("pause_turn", "pause_turn", id="pause-turn"),
+            pytest.param("tool_use", "tool_use", id="tool-use"),
+            pytest.param(None, "no stop reason", id="no-stop-reason"),
+        ],
+    )
+    def test_unexpected_stop_reason_raises(
+        self,
+        stop_reason: StopReason | None,
+        expected_fragment: str,
+        reply_with: ReplyWith,
+        client: Anthropic,
+    ) -> None:
+        reply_with(make_message([text_block("Some answer...")], stop_reason))
+
+        with pytest.raises(ClaudeError, match=expected_fragment):
+            get_answer(client, MODEL, QUESTION)
+
 
 class TestGetStructuredAnswer:
-    def test_sends_request_with_output_format(
+    def test_sends_request_with_output_config(
         self,
         reply_with: ReplyWith,
         client: Anthropic,
@@ -314,7 +268,14 @@ class TestGetStructuredAnswer:
         assert sent_requests[0]["model"] == MODEL
         assert sent_requests[0]["max_tokens"] == MAX_TOKENS
         assert sent_requests[0]["messages"] == [{"role": "user", "content": QUESTION}]
-        assert sent_requests[0]["output_format"] is MistakeExplanation
+        assert isinstance(sent_requests[0]["output_config"], dict)
+        assert sent_requests[0]["output_config"]["format"]["type"] == "json_schema"
+        assert sent_requests[0]["output_config"]["format"]["schema"]["required"] == [
+            "move_number",
+            "move_played",
+            "better_move",
+            "why",
+        ]
 
     def test_returns_validated_answer(
         self,
@@ -346,8 +307,14 @@ class TestGetStructuredAnswer:
             pytest.param(
                 [text_block('{"move_number": 12, "move_played": "Qx')],
                 "max_tokens",
-                "incomplete",
+                "cut off",
                 id="max-tokens-truncated-json",
+            ),
+            pytest.param(
+                [text_block("Some explanation...")],
+                "refusal",
+                "declined",
+                id="refusal-with-text",
             ),
         ],
     )
@@ -381,7 +348,7 @@ class TestGetStructuredAnswer:
         reply_with(make_message([content], "end_turn"))
 
         with pytest.raises(
-            ClaudeError, match=re.escape("incomplete or not in the expected format")
+            ClaudeError, match=re.escape("not in the expected format")
         ) as exc_info:
             get_structured_answer(client, MODEL, QUESTION, MistakeExplanation)
 
@@ -410,27 +377,3 @@ class TestGetStructuredAnswer:
             get_structured_answer(client, MODEL, QUESTION, MistakeExplanation)
 
         assert excinfo.value.__cause__ is error
-
-
-class TestMistakeExplanation:
-    @pytest.mark.parametrize("move", ["O-O", "O-O-O+", "Nbd7", "R1e2", "exd8=Q#", "e4"])
-    def test_accepts_valid_moves(self, move: str) -> None:
-        explanation = EXPLANATION | {"better_move": move}
-
-        assert MistakeExplanation.model_validate(explanation).better_move == move
-
-    @pytest.mark.parametrize(
-        "data",
-        [
-            pytest.param(EXPLANATION | {"better_move": "Nf9"}, id="off-board"),
-            pytest.param(EXPLANATION | {"move_played": "e8"}, id="pawn-no-promotion"),
-            pytest.param(EXPLANATION | {"better_move": "Qxb7"}, id="same-move"),
-            pytest.param(EXPLANATION | {"move_number": 0}, id="move-number-zero"),
-            pytest.param(
-                {k: v for k, v in EXPLANATION.items() if k != "why"}, id="missing-why"
-            ),
-        ],
-    )
-    def test_rejects_invalid_answer(self, data: dict[str, object]) -> None:
-        with pytest.raises(ValidationError):
-            MistakeExplanation.model_validate(data)
