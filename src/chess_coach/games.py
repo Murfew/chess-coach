@@ -16,6 +16,8 @@ from chesscom_fetch.domain import Colour, Result
 from chesscom_fetch.sync import sync
 from httpx2 import Client
 
+from chess_coach.errors import ChessCoachError, UnreadableGameError
+
 DB_PATH = DEFAULT_DB_PATH  # settings.py imports this, so only this module knows about chesscom-fetch.
 
 # Coach names for chesscom-fetch's enums, so other modules never import chesscom-fetch.
@@ -23,10 +25,6 @@ GameResult = Result
 PlayerColour = Colour
 
 REQUIRED_PGN_HEADERS = ("White", "Black", "EndDate", "EndTime")
-
-
-class ChessCoachError(Exception):
-    """Base for errors the CLI shows as a one-line message."""
 
 
 class InvalidUsernameError(ChessCoachError):
@@ -68,18 +66,14 @@ class GameDatabaseError(ChessCoachError):
         )
 
 
-class UnreadableGameError(ChessCoachError):
+class UnreadableHeaderError(UnreadableGameError):
     """Raised when a stored game's PGN lacks a header or has a malformed one."""
 
-    def __init__(self, end_date: str, header: str | None = None) -> None:
-        self.end_date = end_date
+    def __init__(self, date: str, header: str | None = None) -> None:
         self.header = header
+        info = "headers" if header is None else f"the {header} header"
 
-        header_message = f"{header} header" if header is not None else "headers"
-
-        super().__init__(
-            f"can't read your game from {end_date}: its PGN has no readable {header_message}; please report this as a bug."
-        )
+        super().__init__(date, info)
 
 
 class NoRapidGamesError(ChessCoachError):
@@ -118,11 +112,11 @@ def _to_game(_cursor: Cursor, row: tuple[str, str, str, str, str]) -> Game:
 
     headers = chess.pgn.read_headers(io.StringIO(pgn))
     if headers is None:
-        raise UnreadableGameError(end_date)
+        raise UnreadableHeaderError(end_date)
 
     for header in REQUIRED_PGN_HEADERS:
         if headers.get(header) is None:
-            raise UnreadableGameError(end_date, header)
+            raise UnreadableHeaderError(end_date, header)
 
     opponent = (
         headers["Black"]
@@ -136,7 +130,7 @@ def _to_game(_cursor: Cursor, row: tuple[str, str, str, str, str]) -> Game:
             "%Y.%m.%d %H:%M:%S",
         ).replace(tzinfo=UTC)
     except ValueError as err:
-        raise UnreadableGameError(end_date, "EndDate or EndTime") from err
+        raise UnreadableHeaderError(end_date, "EndDate or EndTime") from err
 
     return Game(
         ended_at=ended_at,
@@ -213,7 +207,7 @@ def load_latest_rapid_game(
         UnknownPlayerError: Chess.com has no player with this username.
         ChesscomUnavailableError: Chess.com couldn't be reached or answered badly.
         NoRapidGamesError: The player has no rapid games in the synced months.
-        UnreadableGameError: A stored game's PGN lacks a header or has a bad one.
+        UnreadableHeaderError: A stored game's PGN lacks a header or has a bad one.
     """  # ruff: ignore[docstring-extraneous-exception]
     username = _normalize_username(username)
     chess_client = ChessClient(http_client, username)

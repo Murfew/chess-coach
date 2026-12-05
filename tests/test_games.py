@@ -15,7 +15,7 @@ from chess_coach.games import (
     NoRapidGamesError,
     PlayerColour,
     UnknownPlayerError,
-    UnreadableGameError,
+    UnreadableHeaderError,
     load_latest_rapid_game,
 )
 
@@ -134,10 +134,10 @@ def test_unreadable_game_raises(
     )
     chesscom.add_games(game)
 
-    with pytest.raises(UnreadableGameError) as excinfo:
+    with pytest.raises(UnreadableHeaderError) as excinfo:
         load_latest_rapid_game(chesscom.client, db_path, USERNAME, MONTHS, TODAY)
 
-    assert excinfo.value.end_date == TODAY.isoformat()
+    assert excinfo.value.date == TODAY.isoformat()
     assert excinfo.value.header == header
 
 

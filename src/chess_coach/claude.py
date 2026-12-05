@@ -21,6 +21,8 @@ from pydantic import (
     ValidationError,
 )
 
+from chess_coach.errors import ChessCoachError
+
 MAX_TOKENS = 16_000
 DEFAULT_TIMEOUT = 60
 CONNECT_TIMEOUT = 5
@@ -29,7 +31,7 @@ READ_TIMEOUT = 300
 type Outcome = Literal["answered", "cut off", "declined"]
 
 
-class ClaudeError(Exception):
+class ClaudeError(ChessCoachError):
     """A Claude call that produced no usable answer.
 
     The message is one line written for the user. The SDK exception, if any,

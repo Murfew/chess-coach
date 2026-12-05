@@ -1,11 +1,13 @@
 from collections.abc import Iterator
 from pathlib import Path
 
+import chess.engine
 import pytest
 from anthropic import Anthropic
 from anthropic.types import Message
 from fake_chesscom import TODAY, FakeChesscom, LoadGameWith, utc
 from fake_claude import FAKE_API_KEY, ReplyWith
+from fake_engine import GAME_PGN, FakeEngine
 from typer.testing import CliRunner
 
 from chess_coach import cli
@@ -101,13 +103,13 @@ def db_path(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def game() -> Game:
-    """A White win against "bob" on `TODAY`, for tests that only print a game."""
+    """A White win against "bob" on `TODAY`, with the six plies of `GAME_PGN`."""
     return Game(
         ended_at=utc(TODAY),
         opponent="bob",
         colour=PlayerColour.WHITE,
         result=GameResult.WIN,
-        pgn="",
+        pgn=GAME_PGN,
     )
 
 
@@ -125,3 +127,23 @@ def load_game_with(monkeypatch: pytest.MonkeyPatch) -> LoadGameWith:
         monkeypatch.setattr(cli, "load_latest_rapid_game", fake_load)
 
     return set_outcome
+
+
+@pytest.fixture(autouse=True)
+def engine(monkeypatch: pytest.MonkeyPatch) -> FakeEngine:
+    """Replace Stockfish in every test, so none needs it installed or starts it."""
+    fake = FakeEngine()
+    monkeypatch.setattr(
+        chess.engine.SimpleEngine, "popen_uci", lambda *args, **kwargs: fake
+    )
+    return fake
+
+
+@pytest.fixture
+def missing_stockfish(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make starting Stockfish fail as it does when it isn't on the PATH."""
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise FileNotFoundError(2, "No such file or directory", "stockfish")
+
+    monkeypatch.setattr(chess.engine.SimpleEngine, "popen_uci", fail)
