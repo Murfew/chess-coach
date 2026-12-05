@@ -78,7 +78,7 @@ def evaluate_game(game: Game, node_limit: int) -> list[MoveEvaluation]:
         node_limit: How many nodes Stockfish may search in each position.
 
     Returns:
-        One result per move the player made, in the order they were played.
+        One evaluation per move the player made, in the order they were played.
 
     Raises:
         UnreadableMovesError: If the game's moves can't be read.
