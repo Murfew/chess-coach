@@ -8,7 +8,8 @@ from rich.console import Console
 from rich.markup import escape
 
 from chess_coach.claude import ClaudeError, build_client, get_answer
-from chess_coach.games import ChessCoachError, GameResult, load_latest_rapid_game
+from chess_coach.errors import ChessCoachError
+from chess_coach.games import GameResult, load_latest_rapid_game
 from chess_coach.settings import Settings
 
 app = typer.Typer()

@@ -17,15 +17,15 @@ from typer.testing import CliRunner
 
 from chess_coach import cli
 from chess_coach.cli import app
+from chess_coach.errors import ChessCoachError
 from chess_coach.games import (
-    ChessCoachError,
     ChesscomUnavailableError,
     Game,
     GameDatabaseError,
     InvalidUsernameError,
     NoRapidGamesError,
     UnknownPlayerError,
-    UnreadableGameError,
+    UnreadableHeaderError,
 )
 
 
@@ -189,7 +189,8 @@ class TestExplain:
             pytest.param(GameDatabaseError(Path("games.db")), id="database-unusable"),
             pytest.param(NoRapidGamesError(USERNAME, MONTHS), id="no-rapid-games"),
             pytest.param(
-                UnreadableGameError(TODAY.isoformat(), "EndTime"), id="missing-end-time"
+                UnreadableHeaderError(TODAY.isoformat(), "EndTime"),
+                id="missing-end-time",
             ),
         ],
     )
