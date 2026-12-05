@@ -1,75 +1,161 @@
+import copy
+
 import chess
+import chess.engine
 import pytest
-from chess.engine import Cp, Mate, PovScore
+from chess.engine import Cp, Limit, Mate, PovScore
+from fake_engine import FakeEngine
 
-from chess_coach.engine import win_chance
-from chess_coach.games import PlayerColour
-
-
-def test_uses_lichess_model() -> None:
-    score = PovScore(Cp(100), chess.WHITE)
-
-    result = win_chance(score, PlayerColour.WHITE)
-
-    assert result == pytest.approx(0.591)
-
-
-def test_flips_for_black() -> None:
-    score = PovScore(Cp(100), chess.WHITE)
-
-    result = win_chance(score, PlayerColour.BLACK)
-
-    assert result == pytest.approx(0.409)
-
-
-def test_ignores_which_side_scored() -> None:
-    score = PovScore(Cp(100), chess.BLACK)
-
-    result = win_chance(score, PlayerColour.BLACK)
-
-    assert result == pytest.approx(0.591)
-
-
-@pytest.mark.parametrize(
-    ("moves_to_mate", "expected_result"), [(1, 0.999), (3, 0.999), (4, 0.998)]
+from chess_coach.engine import (
+    MoveEvaluation,
+    UnreadableMovesError,
+    evaluate_game,
+    win_chance,
 )
-def test_with_mate_for_player(moves_to_mate: int, expected_result: float) -> None:
-    score = PovScore(Mate(moves_to_mate), chess.WHITE)
-
-    result = win_chance(score, PlayerColour.WHITE)
-
-    assert result == pytest.approx(expected_result)
+from chess_coach.games import Game, PlayerColour
 
 
-@pytest.mark.parametrize(
-    ("moves_to_mate", "expected_result"), [(9, 0.012), (10, 0.017), (15, 0.017)]
-)
-def test_with_mate_against_player(moves_to_mate: int, expected_result: float) -> None:
-    score = PovScore(Mate(-moves_to_mate), chess.WHITE)
+class TestEvaluateGame:
+    NODE_LIMIT = 10
 
-    result = win_chance(score, PlayerColour.WHITE)
+    @pytest.mark.parametrize(
+        ("player_colour", "entries"),
+        [
+            pytest.param(
+                PlayerColour.WHITE,
+                [(1, "e4", 0, 1), (2, "Nf3", 2, 3), (3, "Bb5", 4, 5)],
+                id="white",
+            ),
+            pytest.param(
+                PlayerColour.BLACK,
+                [(1, "e5", 1, 2), (2, "Nc6", 3, 4), (3, "a6", 5, 6)],
+                id="black",
+            ),
+        ],
+    )
+    def test_evaluates_the_players_moves(
+        self,
+        player_colour: PlayerColour,
+        entries: list[tuple[int, str, int, int]],
+        engine: FakeEngine,
+        game: Game,
+    ) -> None:
+        scores = [
+            PovScore(Cp(968), chess.WHITE),
+            PovScore(Cp(984), chess.WHITE),
+            PovScore(Cp(416), chess.WHITE),
+            PovScore(Cp(-426), chess.WHITE),
+            PovScore(Cp(-304), chess.WHITE),
+            PovScore(Cp(290), chess.WHITE),
+            PovScore(Cp(-986), chess.WHITE),
+        ]
+        engine.scores.extend(scores)
 
-    assert result == pytest.approx(expected_result)
+        evals = evaluate_game(copy.replace(game, colour=player_colour), self.NODE_LIMIT)
+
+        assert evals == [
+            MoveEvaluation(
+                move_number=move_number,
+                san=san,
+                win_chance_before=win_chance(scores[index_score_before], player_colour),
+                win_chance_after=win_chance(scores[index_score_after], player_colour),
+            )
+            for move_number, san, index_score_before, index_score_after in entries
+        ]
+
+    def test_configures_the_engine(self, engine: FakeEngine, game: Game) -> None:
+        evaluate_game(game, self.NODE_LIMIT)
+
+        assert engine.options["Threads"] == 1
+        assert all(limit == Limit(nodes=self.NODE_LIMIT) for limit in engine.limits)
+
+    def test_closes_the_engine_when_analysis_fails(
+        self, engine: FakeEngine, game: Game
+    ) -> None:
+        engine.error = chess.engine.EngineTerminatedError("...")
+
+        with pytest.raises(chess.engine.EngineTerminatedError):
+            evaluate_game(game, self.NODE_LIMIT)
+
+        assert engine.closed
+
+    @pytest.mark.parametrize(
+        "pgn", [pytest.param("", id="no-game"), pytest.param("1.e5", id="illegal-move")]
+    )
+    def test_rejects_unreadable_moves(
+        self, pgn: str, engine: FakeEngine, game: Game
+    ) -> None:
+        with pytest.raises(UnreadableMovesError):
+            evaluate_game(copy.replace(game, pgn=pgn), self.NODE_LIMIT)
+
+        assert not engine.analysed
 
 
-@pytest.mark.parametrize(
-    ("turn_player", "expected_result"), [(chess.WHITE, 0), (chess.BLACK, 1)]
-)
-def test_with_mate_on_the_board(turn_player: bool, expected_result: float) -> None:
-    score = PovScore(Mate(0), turn_player)
+class TestWinChance:
+    def test_uses_lichess_model(self) -> None:
+        score = PovScore(Cp(100), chess.WHITE)
 
-    result = win_chance(score, PlayerColour.WHITE)
+        result = win_chance(score, PlayerColour.WHITE)
 
-    assert result == expected_result
+        assert result == pytest.approx(0.591)
 
+    def test_flips_for_black(self) -> None:
+        score = PovScore(Cp(100), chess.WHITE)
 
-@pytest.mark.parametrize(
-    "high_score",
-    [pytest.param(1000, id="boundary"), pytest.param(10000, id="past-boundary")],
-)
-def test_score_at_or_above_cap_has_no_effect(high_score: int) -> None:
-    score = PovScore(Cp(high_score), chess.WHITE)
+        result = win_chance(score, PlayerColour.BLACK)
 
-    result = win_chance(score, PlayerColour.WHITE)
+        assert result == pytest.approx(0.409)
 
-    assert result == pytest.approx(0.975)
+    def test_ignores_which_side_scored(self) -> None:
+        score = PovScore(Cp(100), chess.BLACK)
+
+        result = win_chance(score, PlayerColour.BLACK)
+
+        assert result == pytest.approx(0.591)
+
+    @pytest.mark.parametrize(
+        ("moves_to_mate", "expected_result"), [(1, 0.999), (3, 0.999), (4, 0.998)]
+    )
+    def test_with_mate_for_player(
+        self, moves_to_mate: int, expected_result: float
+    ) -> None:
+        score = PovScore(Mate(moves_to_mate), chess.WHITE)
+
+        result = win_chance(score, PlayerColour.WHITE)
+
+        assert result == pytest.approx(expected_result)
+
+    @pytest.mark.parametrize(
+        ("moves_to_mate", "expected_result"), [(9, 0.012), (10, 0.017), (15, 0.017)]
+    )
+    def test_with_mate_against_player(
+        self, moves_to_mate: int, expected_result: float
+    ) -> None:
+        score = PovScore(Mate(-moves_to_mate), chess.WHITE)
+
+        result = win_chance(score, PlayerColour.WHITE)
+
+        assert result == pytest.approx(expected_result)
+
+    @pytest.mark.parametrize(
+        ("turn_player", "expected_result"), [(chess.WHITE, 0), (chess.BLACK, 1)]
+    )
+    def test_with_mate_on_the_board(
+        self, turn_player: bool, expected_result: float
+    ) -> None:
+        score = PovScore(Mate(0), turn_player)
+
+        result = win_chance(score, PlayerColour.WHITE)
+
+        assert result == expected_result
+
+    @pytest.mark.parametrize(
+        "high_score",
+        [pytest.param(1000, id="boundary"), pytest.param(10000, id="past-boundary")],
+    )
+    def test_score_at_or_above_cap_has_no_effect(self, high_score: int) -> None:
+        score = PovScore(Cp(high_score), chess.WHITE)
+
+        result = win_chance(score, PlayerColour.WHITE)
+
+        assert result == pytest.approx(0.975)

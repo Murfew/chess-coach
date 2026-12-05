@@ -1,3 +1,4 @@
+import copy
 from datetime import date
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from chess_coach.games import (
     GameDatabaseError,
     InvalidUsernameError,
     NoRapidGamesError,
+    PlayerColour,
     UnknownPlayerError,
     UnreadableHeaderError,
 )
@@ -169,15 +171,28 @@ class TestAsk:
 
 @pytest.mark.usefixtures("api_key")
 class TestExplain:
+    @pytest.mark.parametrize(
+        ("player_colour", "first_move"),
+        [(PlayerColour.WHITE, "1. e4"), (PlayerColour.BLACK, "1...e5")],
+    )
     def test_prints_the_latest_game(
-        self, load_game_with: LoadGameWith, game: Game, runner: CliRunner
+        self,
+        load_game_with: LoadGameWith,
+        game: Game,
+        runner: CliRunner,
+        player_colour: PlayerColour,
+        first_move: str,
     ) -> None:
-        load_game_with(game)
+        load_game_with(copy.replace(game, colour=player_colour))
 
         result = runner.invoke(app, ["explain", USERNAME])
 
         assert result.exit_code == 0
-        assert result.stdout == "Latest rapid game: 2026-12-02 · vs bob · White · Win\n"
+        assert (
+            f"Latest rapid game: 2026-12-02 · vs bob · {player_colour.capitalize()} · Win\n"
+            in result.stdout
+        )
+        assert first_move in result.stdout
         assert not result.stderr
 
     @pytest.mark.parametrize(
@@ -247,3 +262,16 @@ class TestExplain:
         assert calls[0]["username"] == USERNAME.capitalize()
         assert calls[0]["months"] == sync_months
         assert calls[0]["today"] == TODAY
+
+    @pytest.mark.usefixtures("missing_stockfish")
+    def test_reports_missing_stockfish(
+        self, load_game_with: LoadGameWith, game: Game, runner: CliRunner
+    ) -> None:
+        load_game_with(game)
+
+        result = runner.invoke(app, ["explain", USERNAME])
+
+        assert result.exit_code == 1
+        assert "Stockfish" in result.stderr
+        assert "Error:" in result.stderr
+        assert len(result.stderr.splitlines()) == 1
