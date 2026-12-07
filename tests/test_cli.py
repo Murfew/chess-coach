@@ -13,11 +13,17 @@ from fake_claude import (
     make_status_error,
     text_block,
 )
+from fake_engine import EvaluateWith
 from httpx2 import Client, codes
 from typer.testing import CliRunner
 
 from chess_coach import cli
 from chess_coach.cli import app
+from chess_coach.engine import (
+    MissingStockfishError,
+    MoveEvaluation,
+    StockfishFailedError,
+)
 from chess_coach.errors import ChessCoachError
 from chess_coach.games import (
     ChesscomUnavailableError,
@@ -27,7 +33,7 @@ from chess_coach.games import (
     NoRapidGamesError,
     PlayerColour,
     UnknownPlayerError,
-    UnreadableHeaderError,
+    UnreadableGameError,
 )
 
 
@@ -195,6 +201,48 @@ class TestExplain:
         assert first_move in result.stdout
         assert not result.stderr
 
+    def test_prints_win_chances_and_change(
+        self,
+        load_game_with: LoadGameWith,
+        game: Game,
+        evaluate_with: EvaluateWith,
+        runner: CliRunner,
+    ) -> None:
+        load_game_with(game)
+        evaluate_with(
+            [
+                MoveEvaluation(
+                    move_number=1,
+                    san="e4",
+                    win_chance_before=0.4,
+                    win_chance_after=0.55,
+                ),
+                MoveEvaluation(
+                    move_number=2,
+                    san="Nf3",
+                    win_chance_before=0.6,
+                    win_chance_after=0.48,
+                ),
+                MoveEvaluation(
+                    move_number=3,
+                    san="Bb5",
+                    win_chance_before=0.5,
+                    win_chance_after=0.5,
+                ),
+            ]
+        )
+
+        result = runner.invoke(app, ["explain", USERNAME])
+
+        assert result.exit_code == 0
+        assert not result.stderr
+
+        assert [line.split() for line in result.stdout.splitlines()[-3:]] == [
+            ["1.", "e4", "40%", "55%", "+15"],
+            ["2.", "Nf3", "60%", "48%", "-12"],
+            ["3.", "Bb5", "50%", "50%", "0"],
+        ]
+
     @pytest.mark.parametrize(
         "chess_coach_error",
         [
@@ -204,7 +252,7 @@ class TestExplain:
             pytest.param(GameDatabaseError(Path("games.db")), id="database-unusable"),
             pytest.param(NoRapidGamesError(USERNAME, MONTHS), id="no-rapid-games"),
             pytest.param(
-                UnreadableHeaderError(TODAY.isoformat(), "EndTime"),
+                UnreadableGameError(TODAY.isoformat(), "its PGN has no EndTime header"),
                 id="missing-end-time",
             ),
         ],
@@ -263,15 +311,21 @@ class TestExplain:
         assert calls[0]["months"] == sync_months
         assert calls[0]["today"] == TODAY
 
-    @pytest.mark.usefixtures("missing_stockfish")
-    def test_reports_missing_stockfish(
-        self, load_game_with: LoadGameWith, game: Game, runner: CliRunner
+    @pytest.mark.parametrize("error", [MissingStockfishError(), StockfishFailedError()])
+    def test_reports_stockfish_errors(
+        self,
+        error: ChessCoachError,
+        load_game_with: LoadGameWith,
+        game: Game,
+        runner: CliRunner,
+        evaluate_with: EvaluateWith,
     ) -> None:
         load_game_with(game)
+        evaluate_with(error)
 
         result = runner.invoke(app, ["explain", USERNAME])
 
         assert result.exit_code == 1
-        assert "Stockfish" in result.stderr
         assert "Error:" in result.stderr
+        assert str(error) in result.stderr
         assert len(result.stderr.splitlines()) == 1

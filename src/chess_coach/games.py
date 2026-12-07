@@ -5,7 +5,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from sqlite3 import Cursor, DatabaseError
 
-import chess.pgn
+from chess.pgn import Game as ParsedPGN
+from chess.pgn import read_game
 from chesscom_fetch.client import (
     ChessClient,
     ChessClientError,
@@ -16,7 +17,7 @@ from chesscom_fetch.domain import Colour, Result
 from chesscom_fetch.sync import sync
 from httpx2 import Client
 
-from chess_coach.errors import ChessCoachError, UnreadableGameError
+from chess_coach.errors import ChessCoachError
 
 DB_PATH = DEFAULT_DB_PATH  # settings.py imports this, so only this module knows about chesscom-fetch.
 
@@ -66,14 +67,16 @@ class GameDatabaseError(ChessCoachError):
         )
 
 
-class UnreadableHeaderError(UnreadableGameError):
-    """Raised when a stored game's PGN lacks a header or has a malformed one."""
+class UnreadableGameError(ChessCoachError):
+    """Raised when a stored game's PGN can't be read or lacks a header we need."""
 
-    def __init__(self, date: str, header: str | None = None) -> None:
-        self.header = header
-        info = "headers" if header is None else f"the {header} header"
+    def __init__(self, date: str, problem: str) -> None:
+        self.date = date
+        self.problem = problem
 
-        super().__init__(date, info)
+        super().__init__(
+            f"can't read your game from {date}: {problem}; please report this as a bug."
+        )
 
 
 class NoRapidGamesError(ChessCoachError):
@@ -96,27 +99,31 @@ class Game:
         opponent: The other player's Chess.com username, as Chess.com spells it.
         colour: The colour the player had.
         result: The game's result for the player.
-        pgn: The full game in PGN.
+        parsed_pgn: The game's headers and moves, parsed from its PGN.
     """
 
     ended_at: datetime
     opponent: str
     colour: PlayerColour
     result: GameResult
-    pgn: str
+    parsed_pgn: ParsedPGN
 
 
 def _to_game(_cursor: Cursor, row: tuple[str, str, str, str, str]) -> Game:
     """Build a Game from a games-table row; used as the cursor's row_factory."""
     username, end_date, colour, result, pgn = row
 
-    headers = chess.pgn.read_headers(io.StringIO(pgn))
-    if headers is None:
-        raise UnreadableHeaderError(end_date)
+    parsed_pgn = read_game(io.StringIO(pgn))
+    if parsed_pgn is None:
+        raise UnreadableGameError(end_date, "its PGN has no game in it")
+    if parsed_pgn.errors:
+        raise UnreadableGameError(end_date, "its PGN has illegal or unreadable moves")
+
+    headers = parsed_pgn.headers
 
     for header in REQUIRED_PGN_HEADERS:
         if headers.get(header) is None:
-            raise UnreadableHeaderError(end_date, header)
+            raise UnreadableGameError(end_date, f"its PGN has no {header} header")
 
     opponent = (
         headers["Black"]
@@ -130,14 +137,16 @@ def _to_game(_cursor: Cursor, row: tuple[str, str, str, str, str]) -> Game:
             "%Y.%m.%d %H:%M:%S",
         ).replace(tzinfo=UTC)
     except ValueError as err:
-        raise UnreadableHeaderError(end_date, "EndDate or EndTime") from err
+        raise UnreadableGameError(
+            end_date, "its PGN's EndDate or EndTime header is malformed"
+        ) from err
 
     return Game(
         ended_at=ended_at,
         opponent=opponent,
         colour=PlayerColour(colour),
         result=GameResult(result),
-        pgn=pgn,
+        parsed_pgn=parsed_pgn,
     )
 
 

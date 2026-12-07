@@ -1,23 +1,26 @@
 import os
+import re
 from datetime import time, timedelta
 from pathlib import Path
 
+import chess
 import pytest
-from fake_chesscom import MONTHS, TODAY, USERNAME, FakeChesscom, api_game, utc
+from fake_chesscom import MONTHS, TODAY, USERNAME, FakeChesscom, StorePgn, api_game, utc
 from httpx2 import ReadTimeout, TransportError, codes
 
 from chess_coach.games import (
     ChesscomUnavailableError,
-    Game,
     GameDatabaseError,
     GameResult,
     InvalidUsernameError,
     NoRapidGamesError,
     PlayerColour,
     UnknownPlayerError,
-    UnreadableHeaderError,
+    UnreadableGameError,
     load_latest_rapid_game,
 )
+
+PGN = api_game(utc(TODAY))["pgn"]
 
 
 def test_returns_the_latest_rapid_game(chesscom: FakeChesscom, db_path: Path) -> None:
@@ -34,13 +37,11 @@ def test_returns_the_latest_rapid_game(chesscom: FakeChesscom, db_path: Path) ->
 
     game = load_latest_rapid_game(chesscom.client, db_path, USERNAME, MONTHS, TODAY)
 
-    assert game == Game(
-        ended_at=yesterday,
-        opponent=latest_rapid_game["black"]["username"],
-        colour=PlayerColour.WHITE,
-        result=GameResult.WIN,
-        pgn=latest_rapid_game["pgn"],
-    )
+    assert game.ended_at == yesterday
+    assert game.opponent == latest_rapid_game["black"]["username"]
+    assert game.colour == PlayerColour.WHITE
+    assert game.result == GameResult.WIN
+    assert list(game.parsed_pgn.mainline_moves()) == [chess.Move.from_uci("e2e4")]
 
 
 def test_breaks_a_same_day_tie_by_end_time(
@@ -117,28 +118,45 @@ def test_no_rapid_games_raises(chesscom: FakeChesscom, db_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("end_time_header_replacement", "header"),
+    ("pgn", "expected_problem"),
     [
-        pytest.param("", "EndTime", id="missing-end-time"),
         pytest.param(
-            '[EndTime "25:00:00"]\n', "EndDate or EndTime", id="malformed-end-time"
+            "",
+            "its PGN has no game in it",
+            id="no-game",
+        ),
+        pytest.param(
+            PGN.replace("1. e4", "1. e5"),
+            "its PGN has illegal or unreadable moves",
+            id="illegal-move",
+        ),
+        pytest.param(
+            PGN.replace('[EndTime "00:00:00"]\n', ""),
+            "its PGN has no EndTime header",
+            id="missing-end-time",
+        ),
+        pytest.param(
+            PGN.replace('[EndTime "00:00:00"]\n', '[EndTime "25:00:00"]\n'),
+            "its PGN's EndDate or EndTime header is malformed",
+            id="malformed-end-time",
         ),
     ],
 )
-def test_unreadable_game_raises(
-    chesscom: FakeChesscom, db_path: Path, end_time_header_replacement: str, header: str
+def test_unreadable_pgn_raises(
+    pgn: str,
+    expected_problem: str,
+    chesscom: FakeChesscom,
+    db_path: Path,
+    store_pgn: StorePgn,
 ) -> None:
-    game = api_game(utc(TODAY))
-    game["pgn"] = game["pgn"].replace(
-        '[EndTime "00:00:00"]\n', end_time_header_replacement
-    )
-    chesscom.add_games(game)
+    store_pgn(pgn)
 
-    with pytest.raises(UnreadableHeaderError) as excinfo:
+    with pytest.raises(
+        UnreadableGameError, match=re.escape(expected_problem)
+    ) as excinfo:
         load_latest_rapid_game(chesscom.client, db_path, USERNAME, MONTHS, TODAY)
 
     assert excinfo.value.date == TODAY.isoformat()
-    assert excinfo.value.header == header
 
 
 def test_unusable_database_raises(chesscom: FakeChesscom, db_path: Path) -> None:
@@ -161,13 +179,13 @@ def test_opponent_is_white_when_player_is_black(
         chesscom.client, db_path, USERNAME, MONTHS, TODAY
     )
 
-    assert latest_game == Game(
-        ended_at=utc(TODAY),
-        opponent=game["white"]["username"],
-        colour=PlayerColour.BLACK,
-        result=GameResult.WIN,
-        pgn=game["pgn"],
-    )
+    assert latest_game.ended_at == utc(TODAY)
+    assert latest_game.opponent == game["white"]["username"]
+    assert latest_game.colour == PlayerColour.BLACK
+    assert latest_game.result == GameResult.WIN
+    assert list(latest_game.parsed_pgn.mainline_moves()) == [
+        chess.Move.from_uci("e2e4")
+    ]
 
 
 def test_finds_opponent_when_header_case_differs(

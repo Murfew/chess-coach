@@ -1,13 +1,18 @@
+from collections.abc import Callable
 from types import TracebackType
 from typing import Self
 
 import chess
 from chess.engine import Cp, InfoDict, Limit, PovScore
 
+from chess_coach.engine import MoveEvaluation
+
 GAME_PGN = "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 *"
 """Six plies, so White and Black each have three moves."""
 
 EVEN = PovScore(Cp(0), chess.WHITE)
+
+type EvaluateWith = Callable[[list[MoveEvaluation] | Exception], None]
 
 
 class FakeEngine:
@@ -16,7 +21,8 @@ class FakeEngine:
     Attributes:
         scores: Scores to return, one per `analyse` call, in order; when
             empty, every position scores `EVEN`.
-        error: Raised by every `analyse` call when set.
+        error: Raised by `analyse` when set, from call `error_from_call` on.
+        error_from_call: The first `analyse` call, counting from 1, that raises `error`.
         options: Every option passed to `configure`.
         analysed: The FEN of each position analysed, in order.
         limits: The limit of each `analyse` call, in order.
@@ -26,6 +32,7 @@ class FakeEngine:
     def __init__(self) -> None:
         self.scores: list[PovScore] = []
         self.error: Exception | None = None
+        self.error_from_call = 1
         self.options: dict[str, object] = {}
         self.analysed: list[str] = []
         self.limits: list[Limit] = []
@@ -37,7 +44,8 @@ class FakeEngine:
 
     def analyse(self, board: chess.Board, limit: Limit) -> InfoDict:
         """Record the position and return the next score."""
-        if self.error is not None:
+        # A raising call stops the game, so it is always one past the recorded ones.
+        if self.error is not None and len(self.analysed) + 1 >= self.error_from_call:
             raise self.error
         self.analysed.append(board.fen())
         self.limits.append(limit)

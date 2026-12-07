@@ -1,11 +1,9 @@
-import io
 from dataclasses import dataclass
 
 import chess.engine
-import chess.pgn
-from chess.engine import PovScore
+from chess.engine import EngineError, PovScore
 
-from chess_coach.errors import ChessCoachError, UnreadableGameError
+from chess_coach.errors import ChessCoachError
 from chess_coach.games import Game, PlayerColour
 
 
@@ -18,11 +16,13 @@ class MissingStockfishError(ChessCoachError):
         )
 
 
-class UnreadableMovesError(UnreadableGameError):
-    """Raised when a game's moves can't be parsed or include an illegal move."""
+class StockfishFailedError(ChessCoachError):
+    """Raised when Stockfish can't be run or fails while analysing a game."""
 
-    def __init__(self, date: str) -> None:
-        super().__init__(date, "moves")
+    def __init__(self) -> None:
+        super().__init__(
+            "Stockfish failed while analysing your game; check that stockfish runs from your terminal, then try again."
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,14 +81,11 @@ def evaluate_game(game: Game, node_limit: int) -> list[MoveEvaluation]:
         One evaluation per move the player made, in the order they were played.
 
     Raises:
-        UnreadableMovesError: If the game's moves can't be read.
         MissingStockfishError: If Stockfish isn't on the PATH.
+        StockfishFailedError: If Stockfish can't be run or fails mid-analysis.
     """
-    chess_game = chess.pgn.read_game(io.StringIO(game.pgn))
-    if chess_game is None or chess_game.errors:
-        raise UnreadableMovesError(game.ended_at.date().isoformat())
-
-    board = chess_game.board()
+    parsed_pgn = game.parsed_pgn
+    board = parsed_pgn.board()
     limit = chess.engine.Limit(nodes=node_limit)
     player_chess_colour = _player_colour_to_chess_colour(game.colour)
     evals: list[MoveEvaluation] = []
@@ -97,19 +94,27 @@ def evaluate_game(game: Game, node_limit: int) -> list[MoveEvaluation]:
         engine = chess.engine.SimpleEngine.popen_uci("stockfish")
     except FileNotFoundError as err:
         raise MissingStockfishError() from err
+    except (EngineError, PermissionError) as err:
+        raise StockfishFailedError() from err
 
     with engine:
-        engine.configure({"Threads": 1})
+        try:
+            engine.configure({"Threads": 1})
+            score_before = engine.analyse(board, limit)["score"]
+        except EngineError as err:
+            raise StockfishFailedError() from err
 
-        score_before = engine.analyse(board, limit)["score"]
-
-        for move in chess_game.mainline_moves():
+        for move in parsed_pgn.mainline_moves():
             move_number = board.fullmove_number
             san = board.san(move)
             is_player_move = board.turn == player_chess_colour
 
             board.push(move)
-            score_after = engine.analyse(board, limit)["score"]
+
+            try:
+                score_after = engine.analyse(board, limit)["score"]
+            except EngineError as err:
+                raise StockfishFailedError() from err
 
             if is_player_move:
                 evals.append(

@@ -55,6 +55,7 @@ def _load_settings() -> Settings:
 def _print_move_eval_table(
     evals: list[MoveEvaluation], player_colour: PlayerColour
 ) -> None:
+    """Print each of the player's moves with their win chance before and after it."""
     table = Table(box=None, show_edge=False, header_style="dim")
     table.add_column("Move", justify="left")
     table.add_column("Before", justify="right")

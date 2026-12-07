@@ -3,15 +3,17 @@ import copy
 import chess
 import chess.engine
 import pytest
-from chess.engine import Cp, Limit, Mate, PovScore
+from chess.engine import Cp, EngineError, EngineTerminatedError, Limit, Mate, PovScore
 from fake_engine import FakeEngine
 
 from chess_coach.engine import (
+    MissingStockfishError,
     MoveEvaluation,
-    UnreadableMovesError,
+    StockfishFailedError,
     evaluate_game,
     win_chance,
 )
+from chess_coach.errors import ChessCoachError
 from chess_coach.games import Game, PlayerColour
 
 
@@ -69,26 +71,44 @@ class TestEvaluateGame:
         assert engine.options["Threads"] == 1
         assert all(limit == Limit(nodes=self.NODE_LIMIT) for limit in engine.limits)
 
+    @pytest.mark.parametrize(
+        "error_from_call",
+        [pytest.param(1, id="first-position"), pytest.param(4, id="mid-game")],
+    )
     def test_closes_the_engine_when_analysis_fails(
-        self, engine: FakeEngine, game: Game
+        self, error_from_call: int, engine: FakeEngine, game: Game
     ) -> None:
-        engine.error = chess.engine.EngineTerminatedError("...")
+        engine.error = EngineTerminatedError("...")
+        engine.error_from_call = error_from_call
 
-        with pytest.raises(chess.engine.EngineTerminatedError):
+        with pytest.raises(StockfishFailedError):
             evaluate_game(game, self.NODE_LIMIT)
 
         assert engine.closed
+        assert len(engine.analysed) == error_from_call - 1
 
     @pytest.mark.parametrize(
-        "pgn", [pytest.param("", id="no-game"), pytest.param("1.e5", id="illegal-move")]
+        ("startup_error", "expected_error"),
+        [
+            pytest.param(FileNotFoundError, MissingStockfishError, id="not-found"),
+            pytest.param(PermissionError, StockfishFailedError, id="not-executable"),
+            pytest.param(EngineError, StockfishFailedError, id="not-uci"),
+        ],
     )
-    def test_rejects_unreadable_moves(
-        self, pgn: str, engine: FakeEngine, game: Game
+    def test_failing_to_start_raises(
+        self,
+        startup_error: type[Exception],
+        expected_error: type[ChessCoachError],
+        monkeypatch: pytest.MonkeyPatch,
+        game: Game,
     ) -> None:
-        with pytest.raises(UnreadableMovesError):
-            evaluate_game(copy.replace(game, pgn=pgn), self.NODE_LIMIT)
+        def fail(*args: object, **kwargs: object) -> None:
+            raise startup_error()
 
-        assert not engine.analysed
+        monkeypatch.setattr(chess.engine.SimpleEngine, "popen_uci", fail)
+
+        with pytest.raises(expected_error):
+            evaluate_game(game, self.NODE_LIMIT)
 
 
 class TestWinChance:
