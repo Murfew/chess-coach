@@ -1,14 +1,22 @@
+import io
 from collections.abc import Iterator
 from pathlib import Path
 
+import chess.engine
+import chess.pgn
 import pytest
 from anthropic import Anthropic
 from anthropic.types import Message
-from fake_chesscom import TODAY, FakeChesscom, LoadGameWith, utc
+from chesscom_fetch.database import GameRow, get_connection, init_db
+from chesscom_fetch.domain import TimeClass
+from chesscom_fetch.sync_store import add_games
+from fake_chesscom import TODAY, USERNAME, FakeChesscom, LoadGameWith, StorePgn, utc
 from fake_claude import FAKE_API_KEY, ReplyWith
+from fake_engine import GAME_PGN, EvaluateWith, FakeEngine
 from typer.testing import CliRunner
 
 from chess_coach import cli
+from chess_coach.engine import MoveEvaluation
 from chess_coach.games import Game, GameResult, PlayerColour
 from chess_coach.settings import Settings
 
@@ -100,14 +108,44 @@ def db_path(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def store_pgn(db_path: Path) -> StorePgn:
+    """Store a rapid White win for `USERNAME` on `TODAY` with the given PGN."""
+
+    # Sync rejects unreadable PGN, so a bad one can only reach the database directly.
+    def store(pgn: str) -> None:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        init_db(db_path)
+        row = GameRow(
+            url="https://www.chess.com/game/live/1",
+            username=USERNAME,
+            end_date=TODAY.isoformat(),
+            time_class=TimeClass.RAPID,
+            rated=True,
+            colour=PlayerColour.WHITE,
+            result=GameResult.WIN,
+            white_rating=1500,
+            black_rating=1500,
+            move_count=0,
+            pgn=pgn,
+            fetch_date=TODAY.isoformat(),
+        )
+        with get_connection(db_path) as conn:
+            add_games(conn, [row])
+
+    return store
+
+
+@pytest.fixture
 def game() -> Game:
-    """A White win against "bob" on `TODAY`, for tests that only print a game."""
+    """A White win against "bob" on `TODAY`, with the six plies of `GAME_PGN`."""
+    parsed_pgn = chess.pgn.read_game(io.StringIO(GAME_PGN))
+    assert parsed_pgn is not None
     return Game(
         ended_at=utc(TODAY),
         opponent="bob",
         colour=PlayerColour.WHITE,
         result=GameResult.WIN,
-        pgn="",
+        moves=tuple(parsed_pgn.mainline_moves()),
     )
 
 
@@ -123,5 +161,31 @@ def load_game_with(monkeypatch: pytest.MonkeyPatch) -> LoadGameWith:
 
         # cli imported the loader by name, so the patch must target cli's copy.
         monkeypatch.setattr(cli, "load_latest_rapid_game", fake_load)
+
+    return set_outcome
+
+
+@pytest.fixture(autouse=True)
+def engine(monkeypatch: pytest.MonkeyPatch) -> FakeEngine:
+    """Replace Stockfish in every test, so none needs it installed or starts it."""
+    fake = FakeEngine()
+    monkeypatch.setattr(
+        chess.engine.SimpleEngine, "popen_uci", lambda *args, **kwargs: fake
+    )
+    return fake
+
+
+@pytest.fixture
+def evaluate_with(monkeypatch: pytest.MonkeyPatch) -> EvaluateWith:
+    """Make the CLI's game evaluator return the given evaluations or raise the error."""
+
+    def set_outcome(outcome: list[MoveEvaluation] | Exception) -> None:
+        def fake_evaluate(*args: object, **kwargs: object) -> list[MoveEvaluation]:
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        # cli imported the evaluator by name, so the patch must target cli's copy.
+        monkeypatch.setattr(cli, "evaluate_game", fake_evaluate)
 
     return set_outcome

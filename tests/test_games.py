@@ -1,9 +1,11 @@
 import os
+import re
 from datetime import time, timedelta
 from pathlib import Path
 
+import chess
 import pytest
-from fake_chesscom import MONTHS, TODAY, USERNAME, FakeChesscom, api_game, utc
+from fake_chesscom import MONTHS, TODAY, USERNAME, FakeChesscom, StorePgn, api_game, utc
 from httpx2 import ReadTimeout, TransportError, codes
 
 from chess_coach.games import (
@@ -18,6 +20,8 @@ from chess_coach.games import (
     UnreadableGameError,
     load_latest_rapid_game,
 )
+
+PGN = api_game(utc(TODAY))["pgn"]
 
 
 def test_returns_the_latest_rapid_game(chesscom: FakeChesscom, db_path: Path) -> None:
@@ -39,7 +43,7 @@ def test_returns_the_latest_rapid_game(chesscom: FakeChesscom, db_path: Path) ->
         opponent=latest_rapid_game["black"]["username"],
         colour=PlayerColour.WHITE,
         result=GameResult.WIN,
-        pgn=latest_rapid_game["pgn"],
+        moves=(chess.Move.from_uci("e2e4"),),
     )
 
 
@@ -117,28 +121,45 @@ def test_no_rapid_games_raises(chesscom: FakeChesscom, db_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("end_time_header_replacement", "header"),
+    ("pgn", "expected_problem"),
     [
-        pytest.param("", "EndTime", id="missing-end-time"),
         pytest.param(
-            '[EndTime "25:00:00"]\n', "EndDate or EndTime", id="malformed-end-time"
+            "",
+            "its PGN has no game in it",
+            id="no-game",
+        ),
+        pytest.param(
+            PGN.replace("1. e4", "1. e5"),
+            "its PGN has illegal or unreadable moves",
+            id="illegal-move",
+        ),
+        pytest.param(
+            PGN.replace('[EndTime "00:00:00"]\n', ""),
+            "its PGN has no EndTime header",
+            id="missing-end-time",
+        ),
+        pytest.param(
+            PGN.replace('[EndTime "00:00:00"]\n', '[EndTime "25:00:00"]\n'),
+            "its PGN's EndDate or EndTime header is malformed",
+            id="malformed-end-time",
         ),
     ],
 )
-def test_unreadable_game_raises(
-    chesscom: FakeChesscom, db_path: Path, end_time_header_replacement: str, header: str
+def test_unreadable_pgn_raises(
+    pgn: str,
+    expected_problem: str,
+    chesscom: FakeChesscom,
+    db_path: Path,
+    store_pgn: StorePgn,
 ) -> None:
-    game = api_game(utc(TODAY))
-    game["pgn"] = game["pgn"].replace(
-        '[EndTime "00:00:00"]\n', end_time_header_replacement
-    )
-    chesscom.add_games(game)
+    store_pgn(pgn)
 
-    with pytest.raises(UnreadableGameError) as excinfo:
+    with pytest.raises(
+        UnreadableGameError, match=re.escape(expected_problem)
+    ) as excinfo:
         load_latest_rapid_game(chesscom.client, db_path, USERNAME, MONTHS, TODAY)
 
-    assert excinfo.value.end_date == TODAY.isoformat()
-    assert excinfo.value.header == header
+    assert excinfo.value.date == TODAY.isoformat()
 
 
 def test_unusable_database_raises(chesscom: FakeChesscom, db_path: Path) -> None:
@@ -166,7 +187,7 @@ def test_opponent_is_white_when_player_is_black(
         opponent=game["white"]["username"],
         colour=PlayerColour.BLACK,
         result=GameResult.WIN,
-        pgn=game["pgn"],
+        moves=(chess.Move.from_uci("e2e4"),),
     )
 
 

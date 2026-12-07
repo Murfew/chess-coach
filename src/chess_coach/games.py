@@ -5,7 +5,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from sqlite3 import Cursor, DatabaseError
 
-import chess.pgn
+from chess import Move
+from chess.pgn import read_game
 from chesscom_fetch.client import (
     ChessClient,
     ChessClientError,
@@ -16,6 +17,8 @@ from chesscom_fetch.domain import Colour, Result
 from chesscom_fetch.sync import sync
 from httpx2 import Client
 
+from chess_coach.errors import ChessCoachError
+
 DB_PATH = DEFAULT_DB_PATH  # settings.py imports this, so only this module knows about chesscom-fetch.
 
 # Coach names for chesscom-fetch's enums, so other modules never import chesscom-fetch.
@@ -23,10 +26,6 @@ GameResult = Result
 PlayerColour = Colour
 
 REQUIRED_PGN_HEADERS = ("White", "Black", "EndDate", "EndTime")
-
-
-class ChessCoachError(Exception):
-    """Base for errors the CLI shows as a one-line message."""
 
 
 class InvalidUsernameError(ChessCoachError):
@@ -69,16 +68,14 @@ class GameDatabaseError(ChessCoachError):
 
 
 class UnreadableGameError(ChessCoachError):
-    """Raised when a stored game's PGN lacks a header or has a malformed one."""
+    """Raised when a stored game's PGN can't be read or lacks a header we need."""
 
-    def __init__(self, end_date: str, header: str | None = None) -> None:
-        self.end_date = end_date
-        self.header = header
-
-        header_message = f"{header} header" if header is not None else "headers"
+    def __init__(self, date: str, problem: str) -> None:
+        self.date = date
+        self.problem = problem
 
         super().__init__(
-            f"can't read your game from {end_date}: its PGN has no readable {header_message}; please report this as a bug."
+            f"can't read your game from {date}: {problem}; please report this as a bug."
         )
 
 
@@ -102,27 +99,31 @@ class Game:
         opponent: The other player's Chess.com username, as Chess.com spells it.
         colour: The colour the player had.
         result: The game's result for the player.
-        pgn: The full game in PGN.
+        moves: The game's main-line moves in order.
     """
 
     ended_at: datetime
     opponent: str
     colour: PlayerColour
     result: GameResult
-    pgn: str
+    moves: tuple[Move, ...]
 
 
 def _to_game(_cursor: Cursor, row: tuple[str, str, str, str, str]) -> Game:
     """Build a Game from a games-table row; used as the cursor's row_factory."""
     username, end_date, colour, result, pgn = row
 
-    headers = chess.pgn.read_headers(io.StringIO(pgn))
-    if headers is None:
-        raise UnreadableGameError(end_date)
+    parsed_pgn = read_game(io.StringIO(pgn))
+    if parsed_pgn is None:
+        raise UnreadableGameError(end_date, "its PGN has no game in it")
+    if parsed_pgn.errors:
+        raise UnreadableGameError(end_date, "its PGN has illegal or unreadable moves")
+
+    headers = parsed_pgn.headers
 
     for header in REQUIRED_PGN_HEADERS:
         if headers.get(header) is None:
-            raise UnreadableGameError(end_date, header)
+            raise UnreadableGameError(end_date, f"its PGN has no {header} header")
 
     opponent = (
         headers["Black"]
@@ -136,14 +137,16 @@ def _to_game(_cursor: Cursor, row: tuple[str, str, str, str, str]) -> Game:
             "%Y.%m.%d %H:%M:%S",
         ).replace(tzinfo=UTC)
     except ValueError as err:
-        raise UnreadableGameError(end_date, "EndDate or EndTime") from err
+        raise UnreadableGameError(
+            end_date, "its PGN's EndDate or EndTime header is malformed"
+        ) from err
 
     return Game(
         ended_at=ended_at,
         opponent=opponent,
         colour=PlayerColour(colour),
         result=GameResult(result),
-        pgn=pgn,
+        moves=tuple(parsed_pgn.mainline_moves()),
     )
 
 
@@ -213,7 +216,9 @@ def load_latest_rapid_game(
         UnknownPlayerError: Chess.com has no player with this username.
         ChesscomUnavailableError: Chess.com couldn't be reached or answered badly.
         NoRapidGamesError: The player has no rapid games in the synced months.
-        UnreadableGameError: A stored game's PGN lacks a header or has a bad one.
+        UnreadableGameError: A stored game's PGN has no game in it, has illegal
+            or unreadable moves, lacks a required header, or has a malformed
+            EndDate or EndTime header.
     """  # ruff: ignore[docstring-extraneous-exception]
     username = _normalize_username(username)
     chess_client = ChessClient(http_client, username)

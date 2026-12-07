@@ -6,9 +6,12 @@ from httpx2 import Client
 from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
+from rich.table import Table
 
 from chess_coach.claude import ClaudeError, build_client, get_answer
-from chess_coach.games import ChessCoachError, GameResult, load_latest_rapid_game
+from chess_coach.engine import MoveEvaluation, evaluate_game
+from chess_coach.errors import ChessCoachError
+from chess_coach.games import GameResult, PlayerColour, load_latest_rapid_game
 from chess_coach.settings import Settings
 
 app = typer.Typer()
@@ -49,6 +52,36 @@ def _load_settings() -> Settings:
         return settings
 
 
+def _print_move_eval_table(
+    evals: list[MoveEvaluation], player_colour: PlayerColour
+) -> None:
+    """Print each of the player's moves with their win chance before and after it."""
+    table = Table(box=None, show_edge=False, header_style="dim")
+    table.add_column("Move", justify="left")
+    table.add_column("Before", justify="right")
+    table.add_column("After", justify="right")
+    table.add_column("Change", justify="right")
+
+    move_dots = "..." if player_colour == PlayerColour.BLACK else ". "
+
+    for move_eval in evals:
+        before = round(move_eval.win_chance_before * 100)
+        after = round(move_eval.win_chance_after * 100)
+
+        change = after - before
+        change_colour = "green" if change > 0 else "red" if change < 0 else "dim"
+        change_string = f"{change:+}" if change else "0"
+
+        table.add_row(
+            f"{move_eval.move_number}{move_dots}{move_eval.san}",
+            f"{before}%",
+            f"{after}%",
+            f"[{change_colour}]{change_string}[/{change_colour}]",
+        )
+
+    console.print(table)
+
+
 @app.callback()
 def main() -> None:
     """Find and explain the mistakes in your Chess.com games."""
@@ -58,7 +91,7 @@ def main() -> None:
 def explain(
     username: Annotated[str, typer.Argument(help="Your Chess.com username.")],
 ) -> None:
-    """Sync your recent Chess.com games and show your latest rapid game."""
+    """Show your win chance before and after each move in your latest rapid game."""
     settings = _load_settings()
     with Client() as http_client:
         try:
@@ -86,6 +119,15 @@ def explain(
     console.print(
         f"[dim]Latest rapid game:[/dim] {game.ended_at.date()} · vs {escape(game.opponent)} · {game.colour.capitalize()} · [{result_colour}]{game.result.capitalize()}[/{result_colour}]"
     )
+
+    try:
+        with console.status("Analysing your moves with Stockfish...", spinner="dots"):
+            evals = evaluate_game(game, settings.node_limit)
+    except ChessCoachError as err:
+        _print_error(str(err))
+        raise typer.Exit(1) from err
+
+    _print_move_eval_table(evals, game.colour)
 
 
 @app.command()

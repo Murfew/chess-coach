@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     )
     db_path: Path = DB_PATH
     sync_months: PositiveInt = 3
+    node_limit: PositiveInt = 200_000
 
     model_config = SettingsConfigDict(
         env_file=".env",

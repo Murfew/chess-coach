@@ -12,6 +12,7 @@ MONTHS = 3
 API_BASE = "https://api.chess.com/pub/player"
 
 type LoadGameWith = Callable[[Game | Exception], None]
+type StorePgn = Callable[[str], None]
 
 
 class ApiPlayer(TypedDict):
