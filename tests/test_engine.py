@@ -91,7 +91,7 @@ class TestEvaluateGame:
         ("startup_error", "expected_error"),
         [
             pytest.param(FileNotFoundError, MissingStockfishError, id="not-found"),
-            pytest.param(PermissionError, StockfishFailedError, id="not-executable"),
+            pytest.param(OSError, StockfishFailedError, id="os-error"),
             pytest.param(EngineError, StockfishFailedError, id="not-uci"),
         ],
     )

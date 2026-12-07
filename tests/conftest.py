@@ -145,7 +145,7 @@ def game() -> Game:
         opponent="bob",
         colour=PlayerColour.WHITE,
         result=GameResult.WIN,
-        parsed_pgn=parsed_pgn,
+        moves=tuple(parsed_pgn.mainline_moves()),
     )
 
 

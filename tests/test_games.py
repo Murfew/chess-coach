@@ -10,6 +10,7 @@ from httpx2 import ReadTimeout, TransportError, codes
 
 from chess_coach.games import (
     ChesscomUnavailableError,
+    Game,
     GameDatabaseError,
     GameResult,
     InvalidUsernameError,
@@ -37,11 +38,13 @@ def test_returns_the_latest_rapid_game(chesscom: FakeChesscom, db_path: Path) ->
 
     game = load_latest_rapid_game(chesscom.client, db_path, USERNAME, MONTHS, TODAY)
 
-    assert game.ended_at == yesterday
-    assert game.opponent == latest_rapid_game["black"]["username"]
-    assert game.colour == PlayerColour.WHITE
-    assert game.result == GameResult.WIN
-    assert list(game.parsed_pgn.mainline_moves()) == [chess.Move.from_uci("e2e4")]
+    assert game == Game(
+        ended_at=yesterday,
+        opponent=latest_rapid_game["black"]["username"],
+        colour=PlayerColour.WHITE,
+        result=GameResult.WIN,
+        moves=(chess.Move.from_uci("e2e4"),),
+    )
 
 
 def test_breaks_a_same_day_tie_by_end_time(
@@ -179,13 +182,13 @@ def test_opponent_is_white_when_player_is_black(
         chesscom.client, db_path, USERNAME, MONTHS, TODAY
     )
 
-    assert latest_game.ended_at == utc(TODAY)
-    assert latest_game.opponent == game["white"]["username"]
-    assert latest_game.colour == PlayerColour.BLACK
-    assert latest_game.result == GameResult.WIN
-    assert list(latest_game.parsed_pgn.mainline_moves()) == [
-        chess.Move.from_uci("e2e4")
-    ]
+    assert latest_game == Game(
+        ended_at=utc(TODAY),
+        opponent=game["white"]["username"],
+        colour=PlayerColour.BLACK,
+        result=GameResult.WIN,
+        moves=(chess.Move.from_uci("e2e4"),),
+    )
 
 
 def test_finds_opponent_when_header_case_differs(

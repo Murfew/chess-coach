@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from sqlite3 import Cursor, DatabaseError
 
-from chess.pgn import Game as ParsedPGN
+from chess import Move
 from chess.pgn import read_game
 from chesscom_fetch.client import (
     ChessClient,
@@ -99,14 +99,14 @@ class Game:
         opponent: The other player's Chess.com username, as Chess.com spells it.
         colour: The colour the player had.
         result: The game's result for the player.
-        parsed_pgn: The game's headers and moves, parsed from its PGN.
+        moves: The game's main-line moves in order.
     """
 
     ended_at: datetime
     opponent: str
     colour: PlayerColour
     result: GameResult
-    parsed_pgn: ParsedPGN
+    moves: tuple[Move, ...]
 
 
 def _to_game(_cursor: Cursor, row: tuple[str, str, str, str, str]) -> Game:
@@ -146,7 +146,7 @@ def _to_game(_cursor: Cursor, row: tuple[str, str, str, str, str]) -> Game:
         opponent=opponent,
         colour=PlayerColour(colour),
         result=GameResult(result),
-        parsed_pgn=parsed_pgn,
+        moves=tuple(parsed_pgn.mainline_moves()),
     )
 
 
@@ -216,7 +216,9 @@ def load_latest_rapid_game(
         UnknownPlayerError: Chess.com has no player with this username.
         ChesscomUnavailableError: Chess.com couldn't be reached or answered badly.
         NoRapidGamesError: The player has no rapid games in the synced months.
-        UnreadableHeaderError: A stored game's PGN lacks a header or has a bad one.
+        UnreadableGameError: A stored game's PGN has no game in it, has illegal
+            or unreadable moves, lacks a required header, or has a malformed
+            EndDate or EndTime header.
     """  # ruff: ignore[docstring-extraneous-exception]
     username = _normalize_username(username)
     chess_client = ChessClient(http_client, username)

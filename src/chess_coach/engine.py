@@ -84,8 +84,7 @@ def evaluate_game(game: Game, node_limit: int) -> list[MoveEvaluation]:
         MissingStockfishError: If Stockfish isn't on the PATH.
         StockfishFailedError: If Stockfish can't be run or fails mid-analysis.
     """
-    parsed_pgn = game.parsed_pgn
-    board = parsed_pgn.board()
+    board = chess.Board()
     limit = chess.engine.Limit(nodes=node_limit)
     player_chess_colour = _player_colour_to_chess_colour(game.colour)
     evals: list[MoveEvaluation] = []
@@ -94,7 +93,7 @@ def evaluate_game(game: Game, node_limit: int) -> list[MoveEvaluation]:
         engine = chess.engine.SimpleEngine.popen_uci("stockfish")
     except FileNotFoundError as err:
         raise MissingStockfishError() from err
-    except (EngineError, PermissionError) as err:
+    except (EngineError, OSError) as err:
         raise StockfishFailedError() from err
 
     with engine:
@@ -104,7 +103,7 @@ def evaluate_game(game: Game, node_limit: int) -> list[MoveEvaluation]:
         except EngineError as err:
             raise StockfishFailedError() from err
 
-        for move in parsed_pgn.mainline_moves():
+        for move in game.moves:
             move_number = board.fullmove_number
             san = board.san(move)
             is_player_move = board.turn == player_chess_colour
