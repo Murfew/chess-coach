@@ -1,4 +1,3 @@
-import heapq
 from dataclasses import dataclass
 
 import chess.engine
@@ -6,9 +5,6 @@ from chess.engine import EngineError, PovScore
 
 from chess_coach.errors import ChessCoachError
 from chess_coach.games import Game, PlayerColour
-
-MINIMUM_WIN_CHANCE_DROP = 0.05
-MAX_MISTAKES = 3
 
 
 class MissingStockfishError(ChessCoachError):
@@ -49,11 +45,6 @@ class MoveEvaluation:
 def _player_colour_to_chess_colour(player_colour: PlayerColour) -> chess.Color:
     """Return python-chess's colour for the side the player had."""
     return chess.WHITE if player_colour == PlayerColour.WHITE else chess.BLACK
-
-
-def _win_chance_drop(move_eval: MoveEvaluation) -> float:
-    """Return how much of the player's win chance a move gave away."""
-    return move_eval.win_chance_before - move_eval.win_chance_after
 
 
 def win_chance(score: PovScore, colour: PlayerColour) -> float:
@@ -137,26 +128,3 @@ def evaluate_game(game: Game, node_limit: int) -> list[MoveEvaluation]:
             score_before = score_after
 
     return evals
-
-
-def biggest_mistakes(evals: list[MoveEvaluation]) -> list[MoveEvaluation]:
-    """Return up to MAX_MISTAKES of the player's moves that lost the most win chance.
-
-    Moves that lost less than MINIMUM_WIN_CHANCE_DROP aren't mistakes, so a
-    game can give fewer than MAX_MISTAKES, or none. Tied moves keep their game order.
-
-    Args:
-        evals: The player's moves, in game order.
-
-    Returns:
-        Up to MAX_MISTAKES moves, the biggest drop in win chance first.
-    """
-    return heapq.nlargest(
-        MAX_MISTAKES,
-        [
-            move_eval
-            for move_eval in evals
-            if _win_chance_drop(move_eval) >= MINIMUM_WIN_CHANCE_DROP
-        ],
-        key=_win_chance_drop,
-    )
