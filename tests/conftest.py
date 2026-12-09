@@ -1,4 +1,5 @@
 import io
+import itertools
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from chesscom_fetch.domain import TimeClass
 from chesscom_fetch.sync_store import add_games
 from fake_chesscom import TODAY, USERNAME, FakeChesscom, LoadGameWith, StorePgn, utc
 from fake_claude import FAKE_API_KEY, ReplyWith
-from fake_engine import GAME_PGN, EvaluateWith, FakeEngine
+from fake_engine import GAME_PGN, EvaluateWith, FakeEngine, MakeEval
 from typer.testing import CliRunner
 
 from chess_coach import cli
@@ -189,3 +190,21 @@ def evaluate_with(monkeypatch: pytest.MonkeyPatch) -> EvaluateWith:
         monkeypatch.setattr(cli, "evaluate_game", fake_evaluate)
 
     return set_outcome
+
+
+@pytest.fixture
+def make_eval() -> MakeEval:
+    """Build a player's move from their win chance before and after it."""
+    # Each move gets the next move number, so two moves with the same win
+    # chances still compare unequal and a tie test can tell them apart.
+    move_numbers = itertools.count(1)
+
+    def build(before: float, after: float) -> MoveEvaluation:
+        return MoveEvaluation(
+            move_number=next(move_numbers),
+            san="e4",
+            win_chance_before=before,
+            win_chance_after=after,
+        )
+
+    return build

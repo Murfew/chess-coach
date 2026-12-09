@@ -14,6 +14,8 @@ EVEN = PovScore(Cp(0), chess.WHITE)
 
 type EvaluateWith = Callable[[list[MoveEvaluation] | Exception], None]
 
+type MakeEval = Callable[[float, float], MoveEvaluation]
+
 
 class FakeEngine:
     """Stands in for `SimpleEngine`; records what it's asked and answers from `scores`.
