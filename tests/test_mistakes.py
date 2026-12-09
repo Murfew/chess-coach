@@ -66,9 +66,7 @@ class TestBiggestMistakes:
                 [1],
                 id="one-mistake-among-others",
             ),
-            # 0.1 is a start where subtracting the minimum leaves exactly the minimum
-            # as the drop; most starts are off by a float rounding error.
-            pytest.param([(0.1, 0.1 - MINIMUM_WIN_CHANCE_DROP)], [0], id="at-minimum"),
+            pytest.param([(MINIMUM_WIN_CHANCE_DROP, 0)], [0], id="at-minimum"),
         ],
     )
     def test_returns_only_mistakes(
