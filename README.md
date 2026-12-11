@@ -24,18 +24,33 @@ cp .env.example .env   # then add your ANTHROPIC_API_KEY
 
 ## Usage
 
-Show your win chance before and after each of your moves in your latest rapid
-game. It syncs from Chess.com first, and the Stockfish analysis can take a minute:
+Show the biggest mistakes (up to 3) in your latest rapid game, with the
+engine's facts about each. It syncs from Chess.com first, and the Stockfish
+analysis can take a minute:
 
 ```bash
 uv run chess-coach explain your-username
-# Latest rapid game: 2026-12-02 · vs bob · White · Loss
-#  Move     Before  After  Change
-#  1. e4       53%    53%       0
-#  4. Nxe5     62%    54%      -8
-#  5. Nxf7     46%     8%     -38
+# Latest rapid game: 2026-12-02 · vs bob · Black · Loss
+#
+# Your 3 biggest mistakes ──────────────────────────────
+#
+#  1  12... f6?   -7% win chance
+#     Score      +1.4 → +0.6
+#     Better     12... c5
+#     Best line  12... c5 13. Qe1
+#     Punished   13. f3 Nxc3
 #  …
 ```
+
+| Row         | Meaning                                                  |
+| ----------- | -------------------------------------------------------- |
+| header      | Your move and how much win chance it cost                |
+| `Score`     | Engine score before → after, in pawns from your side; `M3` is mate in 3 |
+| `Better`    | The engine's best move instead                           |
+| `Best line` | How the game goes after the better move                  |
+| `Punished`  | Your opponent's best reply to your move                  |
+
+A move counts as a mistake when it costs at least 5% win chance.
 
 Ask Claude a question; the answer goes to stdout, so `> answer.md` saves it:
 
