@@ -41,7 +41,7 @@ class FactSheet:
         score_before: The engine's score before the move, from the player's side.
         score_after: The engine's score after the move, from the player's side.
         best_line: The engine's best line from the position before the move,
-            starting with better_move.
+            starting with the engine's best move.
         opponent_best_line: The opponent's best line after the move played,
             showing how it can be punished.
     """
