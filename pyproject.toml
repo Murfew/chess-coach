@@ -96,6 +96,8 @@ preview = true # enables newer rules such as DOC
     "ARG",                    # fixtures look like unused arguments
     "D",
     "no-self-use",
+    "import-private-name",            # tests check private helpers directly
+    "too-many-positional-arguments",  # fixtures arrive as arguments
 ]
 
 [tool.ruff.lint.pydocstyle]

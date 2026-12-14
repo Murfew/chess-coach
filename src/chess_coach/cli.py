@@ -2,20 +2,30 @@ from datetime import UTC, date, datetime
 from typing import Annotated, assert_never
 
 import typer
+from chess.engine import Score
 from httpx2 import Client
 from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
+from rich.padding import Padding
+from rich.rule import Rule
 from rich.table import Table
+from rich.text import Text
+from rich.theme import Theme
 
 from chess_coach.claude import ClaudeError, build_client, get_answer
 from chess_coach.engine import MoveEvaluation, evaluate_game
 from chess_coach.errors import ChessCoachError
 from chess_coach.games import GameResult, PlayerColour, load_latest_rapid_game
+from chess_coach.mistakes import MINIMUM_WIN_CHANCE_DROP, biggest_mistakes
 from chess_coach.settings import Settings
 
 app = typer.Typer()
-console = Console(soft_wrap=True, highlight=False)
+console = Console(
+    soft_wrap=True,
+    highlight=False,
+    theme=Theme({"label": "dim", "move": "bold", "good": "green", "bad": "red"}),
+)
 err_console = Console(stderr=True, soft_wrap=True)
 
 
@@ -52,34 +62,106 @@ def _load_settings() -> Settings:
         return settings
 
 
-def _print_move_eval_table(
-    evals: list[MoveEvaluation], player_colour: PlayerColour
+def _format_score(score: Score) -> str:
+    """Return a score in pawns, like +0.6, or as a mate, like M3 or -M3."""
+    moves_to_mate = score.mate()
+    if moves_to_mate is not None:
+        return f"{'-' if moves_to_mate < 0 else ''}M{abs(moves_to_mate)}"
+
+    # Mates returned above, so mate_score is never used; it only types score() as int.
+    return f"{score.score(mate_score=100_000) / 100:+.1f}"
+
+
+def _format_line(
+    moves: tuple[str, ...],
+    move_number: int,
+    first_move_white: bool,
+    first_move_style: str,
+) -> Text:
+    """Return a line of SAN moves with move numbers, its first move styled."""
+    line = Text()
+
+    if first_move_white:
+        line.append(f"{move_number}. ")
+    else:
+        line.append(f"{move_number}... ")
+
+    for i, move in enumerate(moves):
+        if i == 0:
+            line.append(f"{move}", style=first_move_style)
+            continue
+
+        if i % 2 == int(not first_move_white):
+            line.append(f" {move_number + (i + 1) // 2}.")
+
+        line.append(f" {move}")
+
+    return line
+
+
+def _print_mistake(
+    rank: int, mistake: MoveEvaluation, player_colour: PlayerColour
 ) -> None:
-    """Print each of the player's moves with their win chance before and after it."""
-    table = Table(box=None, show_edge=False, header_style="dim")
-    table.add_column("Move", justify="left")
-    table.add_column("Before", justify="right")
-    table.add_column("After", justify="right")
-    table.add_column("Change", justify="right")
+    """Print one mistake's header line, then its fact sheet indented beneath it."""
+    is_white = player_colour == PlayerColour.WHITE
+    dots = "." if is_white else "..."
 
-    move_dots = "..." if player_colour == PlayerColour.BLACK else ". "
-
-    for move_eval in evals:
-        before = round(move_eval.win_chance_before * 100)
-        after = round(move_eval.win_chance_after * 100)
-
-        change = after - before
-        change_colour = "green" if change > 0 else "red" if change < 0 else "dim"
-        change_string = f"{change:+}" if change else "0"
-
-        table.add_row(
-            f"{move_eval.move_number}{move_dots}{move_eval.san}",
-            f"{before}%",
-            f"{after}%",
-            f"[{change_colour}]{change_string}[/{change_colour}]",
+    console.print(
+        Text.assemble(
+            f"{rank:>2}",
+            "  ",
+            (
+                f"{mistake.move_number}{dots} {mistake.san}?",
+                "move",
+            ),
+            "   ",
+            (
+                f"{mistake.win_chance_after - mistake.win_chance_before:.0%} win chance",
+                "bad",
+            ),
         )
+    )
 
-    console.print(table)
+    grid = Table.grid(padding=(0, 2))
+
+    grid.add_column(width=9, style="label")
+    grid.add_column()
+
+    grid.add_row(
+        "Score",
+        Text.assemble(
+            _format_score(mistake.fact_sheet.score_before),
+            " → ",
+            (_format_score(mistake.fact_sheet.score_after), "bad"),
+        ),
+    )
+    grid.add_row(
+        "Better",
+        Text.assemble(
+            f"{mistake.move_number}{dots} ",
+            (mistake.fact_sheet.best_line[0], "good"),
+        ),
+    )
+    grid.add_row(
+        "Best line",
+        _format_line(
+            mistake.fact_sheet.best_line,
+            mistake.move_number,
+            is_white,
+            "good",
+        ),
+    )
+    grid.add_row(
+        "Punished",
+        _format_line(
+            mistake.fact_sheet.opponent_best_line,
+            mistake.move_number if is_white else mistake.move_number + 1,
+            not is_white,
+            "bad",
+        ),
+    )
+
+    console.print(Padding(grid, (0, 0, 0, 4)))
 
 
 @app.callback()
@@ -91,7 +173,7 @@ def main() -> None:
 def explain(
     username: Annotated[str, typer.Argument(help="Your Chess.com username.")],
 ) -> None:
-    """Show your win chance before and after each move in your latest rapid game."""
+    """Show the biggest mistakes in your latest rapid game, with the engine's facts."""
     settings = _load_settings()
     with Client() as http_client:
         try:
@@ -127,7 +209,26 @@ def explain(
         _print_error(str(err))
         raise typer.Exit(1) from err
 
-    _print_move_eval_table(evals, game.colour)
+    mistakes = biggest_mistakes(evals)
+    console.print()
+
+    if mistakes:
+        if len(mistakes) == 1:
+            title = "Your biggest mistake"
+        else:
+            title = f"Your {len(mistakes)} biggest mistakes"
+
+        console.print(Rule(title, align="left", style="label"))
+
+        for rank, mistake in enumerate(mistakes, 1):
+            console.print()
+            _print_mistake(rank, mistake, game.colour)
+
+    else:
+        console.print(
+            f"No mistakes: no move cost you {MINIMUM_WIN_CHANCE_DROP:.0%} or more win chance.",
+            style="good",
+        )
 
 
 @app.command()

@@ -1,10 +1,12 @@
 import copy
 from datetime import date
+from itertools import starmap
 from pathlib import Path
 
 import pytest
 from anthropic import AuthenticationError
 from anthropic.types import StopReason
+from chess.engine import Cp, Mate, Score
 from fake_chesscom import MONTHS, TODAY, USERNAME, LoadGameWith
 from fake_claude import (
     FAKE_API_KEY,
@@ -13,15 +15,14 @@ from fake_claude import (
     make_status_error,
     text_block,
 )
-from fake_engine import EvaluateWith
+from fake_engine import EvaluateWith, MakeEval
 from httpx2 import Client, codes
 from typer.testing import CliRunner
 
 from chess_coach import cli
-from chess_coach.cli import app
+from chess_coach.cli import _format_line, _format_score, app
 from chess_coach.engine import (
     MissingStockfishError,
-    MoveEvaluation,
     StockfishFailedError,
 )
 from chess_coach.errors import ChessCoachError
@@ -178,8 +179,8 @@ class TestAsk:
 @pytest.mark.usefixtures("api_key")
 class TestExplain:
     @pytest.mark.parametrize(
-        ("player_colour", "first_move"),
-        [(PlayerColour.WHITE, "1. e4"), (PlayerColour.BLACK, "1...e5")],
+        "player_colour",
+        [PlayerColour.WHITE, PlayerColour.BLACK],
     )
     def test_prints_the_latest_game(
         self,
@@ -187,7 +188,6 @@ class TestExplain:
         game: Game,
         runner: CliRunner,
         player_colour: PlayerColour,
-        first_move: str,
     ) -> None:
         load_game_with(copy.replace(game, colour=player_colour))
 
@@ -198,50 +198,37 @@ class TestExplain:
             f"Latest rapid game: 2026-12-02 · vs bob · {player_colour.capitalize()} · Win\n"
             in result.stdout
         )
-        assert first_move in result.stdout
+        assert "No mistakes" in result.stdout
         assert not result.stderr
 
-    def test_prints_win_chances_and_change(
+    @pytest.mark.parametrize(
+        ("number_mistakes", "expected_title"),
+        [
+            pytest.param(1, "Your biggest mistake", id="one-mistake"),
+            pytest.param(3, "Your 3 biggest mistakes", id="multiple-mistakes"),
+        ],
+    )
+    def test_prints_the_biggest_mistakes(
         self,
+        number_mistakes: int,
+        expected_title: str,
         load_game_with: LoadGameWith,
         game: Game,
         evaluate_with: EvaluateWith,
         runner: CliRunner,
+        make_eval: MakeEval,
     ) -> None:
+        evals = [(0.6, 0.3), (0.5, 0.4), (0.6, 0.4)]
+
         load_game_with(game)
-        evaluate_with(
-            [
-                MoveEvaluation(
-                    move_number=1,
-                    san="e4",
-                    win_chance_before=0.4,
-                    win_chance_after=0.55,
-                ),
-                MoveEvaluation(
-                    move_number=2,
-                    san="Nf3",
-                    win_chance_before=0.6,
-                    win_chance_after=0.48,
-                ),
-                MoveEvaluation(
-                    move_number=3,
-                    san="Bb5",
-                    win_chance_before=0.5,
-                    win_chance_after=0.5,
-                ),
-            ]
-        )
+        evaluate_with(list(starmap(make_eval, evals[:number_mistakes])))
 
         result = runner.invoke(app, ["explain", USERNAME])
 
         assert result.exit_code == 0
         assert not result.stderr
-
-        assert [line.split() for line in result.stdout.splitlines()[-3:]] == [
-            ["1.", "e4", "40%", "55%", "+15"],
-            ["2.", "Nf3", "60%", "48%", "-12"],
-            ["3.", "Bb5", "50%", "50%", "0"],
-        ]
+        assert expected_title in result.stdout
+        assert "1  1. e4?   -30% win chance" in result.stdout
 
     @pytest.mark.parametrize(
         "chess_coach_error",
@@ -329,3 +316,50 @@ class TestExplain:
         assert "Error:" in result.stderr
         assert str(error) in result.stderr
         assert len(result.stderr.splitlines()) == 1
+
+
+class TestFormatScore:
+    @pytest.mark.parametrize(
+        ("score", "expected_text"),
+        [
+            (Cp(60), "+0.6"),
+            (Cp(-320), "-3.2"),
+            (Cp(0), "+0.0"),
+            (Mate(3), "M3"),
+            (Mate(-3), "-M3"),
+        ],
+    )
+    def test_format_score(self, score: Score, expected_text: str) -> None:
+        assert _format_score(score) == expected_text
+
+
+class TestFormatLine:
+    @pytest.mark.parametrize(
+        ("moves", "starting_move_number", "white_first", "expected_text"),
+        [
+            (
+                ("Nd5", "Qd8", "Bf4", "Nf6", "O-O", "Be7"),
+                14,
+                True,
+                "14. Nd5 Qd8 15. Bf4 Nf6 16. O-O Be7",
+            ),
+            (
+                ("Rb8", "Qa6", "Rxb2", "Bd3", "Kh1"),
+                14,
+                False,
+                "14... Rb8 15. Qa6 Rxb2 16. Bd3 Kh1",
+            ),
+            (("e4",), 1, True, "1. e4"),
+        ],
+    )
+    def test_format_line(
+        self,
+        moves: tuple[str, ...],
+        starting_move_number: int,
+        white_first: bool,
+        expected_text: str,
+    ) -> None:
+        assert (
+            _format_line(moves, starting_move_number, white_first, "default").plain
+            == expected_text
+        )
