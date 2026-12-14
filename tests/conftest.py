@@ -8,6 +8,7 @@ import chess.pgn
 import pytest
 from anthropic import Anthropic
 from anthropic.types import Message
+from chess.engine import Cp
 from chesscom_fetch.database import GameRow, get_connection, init_db
 from chesscom_fetch.domain import TimeClass
 from chesscom_fetch.sync_store import add_games
@@ -17,7 +18,7 @@ from fake_engine import GAME_PGN, EvaluateWith, FakeEngine, MakeEval
 from typer.testing import CliRunner
 
 from chess_coach import cli
-from chess_coach.engine import MoveEvaluation
+from chess_coach.engine import FactSheet, MoveEvaluation
 from chess_coach.games import Game, GameResult, PlayerColour
 from chess_coach.settings import Settings
 
@@ -200,11 +201,20 @@ def make_eval() -> MakeEval:
     move_numbers = itertools.count(1)
 
     def build(before: float, after: float) -> MoveEvaluation:
+        move_number = next(move_numbers)
         return MoveEvaluation(
-            move_number=next(move_numbers),
+            move_number=move_number,
             san="e4",
             win_chance_before=before,
             win_chance_after=after,
+            fact_sheet=FactSheet(
+                move_number=move_number,
+                move_played="e4",
+                score_before=Cp(0),
+                score_after=Cp(-100),
+                best_line=("d4", "d5"),
+                opponent_best_line=("e5",),
+            ),
         )
 
     return build

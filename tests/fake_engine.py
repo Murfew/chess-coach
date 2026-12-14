@@ -17,8 +17,20 @@ type EvaluateWith = Callable[[list[MoveEvaluation] | Exception], None]
 type MakeEval = Callable[[float, float], MoveEvaluation]
 
 
+def _first_legal_line(board: chess.Board) -> list[chess.Move]:
+    """Return the first legal move and, if there is one, the first legal reply."""
+    board = board.copy()
+    move = next(iter(board.legal_moves))
+    board.push(move)
+    reply = next(iter(board.legal_moves), None)
+    return [move] if reply is None else [move, reply]
+
+
 class FakeEngine:
     """Stands in for `SimpleEngine`; records what it's asked and answers from `scores`.
+
+    Each answer's best line is the first legal move and the first legal reply,
+    so it is always playable; a finished game gets no line, as from Stockfish.
 
     Attributes:
         scores: Scores to return, one per `analyse` call, in order; when
@@ -52,7 +64,9 @@ class FakeEngine:
         self.analysed.append(board.fen())
         self.limits.append(limit)
         score = self.scores[len(self.analysed) - 1] if self.scores else EVEN
-        return {"score": score}
+        if board.is_game_over():
+            return {"score": score}
+        return {"score": score, "pv": _first_legal_line(board)}
 
     def quit(self) -> None:
         """Mark the engine closed."""
